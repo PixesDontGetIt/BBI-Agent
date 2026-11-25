@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Помощник абитуриента</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/chat.js" defer></script>
+</head>
+<body>
+  <div class="site-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Помощник абитуриента, главная">
+        <span class="brand-mark" aria-hidden="true">П</span>
+        <span>Приёмная комиссия</span>
+      </a>
+      <a class="top-link" href="/admin">Администратор</a>
+    </header>
+    <main class="chat-panel" aria-label="Чат с помощником">
+      <div class="chat-heading">
+        <div>
+          <p class="eyebrow">ПОМОЩНИК АБИТУРИЕНТА</p>
+          <h1>Задайте вопрос о поступлении</h1>
+          <p class="subtitle">Поможем разобраться с общими вопросами. Условия конкретного вуза уточняйте в его приёмной комиссии.</p>
+        </div>
+      </div>
+      <div class="messages" id="messages" role="log" aria-live="polite" aria-relevant="additions text">
+        <div class="empty-state" id="empty-state">
+          <span class="empty-icon" aria-hidden="true">✳</span>
+          <strong>С чего начнём?</strong>
+          <span>Напишите вопрос в поле ниже.</span>
+        </div>
+      </div>
+      <form class="composer" id="chat-form">
+        <label class="sr-only" for="question">Ваш вопрос</label>
+        <textarea id="question" rows="1" maxlength="4000" placeholder="Напишите ваш вопрос..." required></textarea>
+        <button class="send-button" id="send-button" type="submit">Отправить</button>
+      </form>
+      <p class="form-note" id="chat-status" role="status"></p>
+    </main>
+  </div>
+</body>
+</html>

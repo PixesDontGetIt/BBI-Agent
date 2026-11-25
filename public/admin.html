@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Настройки — Помощник абитуриента</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/admin.js" defer></script>
+</head>
+<body>
+  <div class="site-shell">
+    <header class="topbar">
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">П</span>
+        <span>Приёмная комиссия</span>
+      </a>
+      <a class="top-link" href="/">Открыть чат</a>
+    </header>
+    <main class="admin-main">
+      <section class="admin-card" id="login-panel">
+        <p class="eyebrow">АДМИН-ПАНЕЛЬ</p>
+        <h1>Вход</h1>
+        <p class="subtitle">Войдите, чтобы настроить подключение к Gemini.</p>
+        <form id="login-form" class="stack-form">
+          <label for="username">Логин</label>
+          <input id="username" name="username" autocomplete="username" required>
+          <label for="password">Пароль</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+          <button class="primary-button" type="submit">Войти</button>
+        </form>
+        <p class="feedback" id="login-status" role="status"></p>
+      </section>
+
+      <section class="admin-card" id="settings-panel" hidden>
+        <div class="settings-head">
+          <div>
+            <p class="eyebrow">АДМИН-ПАНЕЛЬ / НАСТРОЙКИ</p>
+            <h1>Настройки</h1>
+          </div>
+          <button class="text-button" id="logout-button" type="button">Выйти</button>
+        </div>
+        <nav class="admin-tabs" aria-label="Разделы админ-панели">
+          <span class="admin-tab" aria-current="page">Настройки</span>
+        </nav>
+        <div class="settings-section">
+          <div class="provider-icon" aria-hidden="true">✳</div>
+          <div>
+            <h2>Gemini API</h2>
+            <p class="subtitle">Ключ нужен для ответов в чате. Он сохраняется на этом компьютере и не показывается посетителям.</p>
+          </div>
+        </div>
+        <p class="key-status" id="key-status"></p>
+        <form id="settings-form" class="stack-form">
+          <label for="api-key">API-ключ</label>
+          <input id="api-key" type="password" autocomplete="off" placeholder="Вставьте ключ Gemini" required>
+          <button class="primary-button" type="submit">Сохранить ключ</button>
+        </form>
+        <p class="feedback" id="settings-status" role="status"></p>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

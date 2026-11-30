@@ -45,6 +45,12 @@ form.addEventListener('submit', async event => {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Не удалось получить ответ.');
     pending.querySelector('.message-bubble').textContent = data.answer;
+    if (Array.isArray(data.sources) && data.sources.length) {
+      const sources = document.createElement('div');
+      sources.className = 'message-sources';
+      sources.textContent = `Источник: ${[...new Set(data.sources)].join(', ')}`;
+      pending.append(sources);
+    }
     messages.push({ role: 'assistant', text: data.answer });
   } catch (error) {
     pending.remove();

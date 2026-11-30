@@ -3,6 +3,66 @@ const settingsPanel = document.querySelector('#settings-panel');
 const loginStatus = document.querySelector('#login-status');
 const settingsStatus = document.querySelector('#settings-status');
 const keyStatus = document.querySelector('#key-status');
+const documentsStatus = document.querySelector('#documents-status');
+const documentsList = document.querySelector('#documents-list');
+
+function switchTab(tab) {
+  document.querySelector('#admin-title').textContent = tab === 'documents' ? 'База документов' : 'Настройки';
+  document.querySelector('#settings-content').hidden = tab !== 'settings';
+  document.querySelector('#documents-content').hidden = tab !== 'documents';
+  for (const button of document.querySelectorAll('[data-tab]')) {
+    const active = button.dataset.tab === tab;
+    button.classList.toggle('active', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  if (tab === 'documents') loadDocuments().catch(() => { documentsStatus.textContent = 'Не удалось загрузить список документов.'; });
+}
+
+async function loadDocuments() {
+  const response = await fetch('/api/admin/documents');
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Не удалось загрузить документы.');
+  documentsList.replaceChildren();
+  if (!data.documents.length) {
+    const empty = document.createElement('li');
+    empty.className = 'empty-documents';
+    empty.textContent = 'Документов пока нет.';
+    documentsList.append(empty);
+    return;
+  }
+  for (const documentData of data.documents) {
+    const item = document.createElement('li');
+    item.className = 'document-item';
+    const details = document.createElement('div');
+    const name = document.createElement('span');
+    name.className = 'document-name';
+    name.textContent = documentData.name;
+    const meta = document.createElement('span');
+    meta.className = 'document-meta';
+    meta.textContent = `${new Date(documentData.addedAt).toLocaleDateString('ru-RU')} · ${(documentData.size / 1024).toFixed(0)} КБ`;
+    details.append(name, meta);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'delete-button';
+    remove.textContent = 'Удалить';
+    remove.addEventListener('click', () => removeDocument(documentData));
+    item.append(details, remove);
+    documentsList.append(item);
+  }
+}
+
+async function removeDocument(documentData) {
+  if (!confirm(`Удалить «${documentData.name}» из базы документов?`)) return;
+  documentsStatus.textContent = '';
+  try {
+    const response = await fetch(`/api/admin/documents/${documentData.id}`, { method: 'DELETE' });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Не удалось удалить документ.');
+    await loadDocuments();
+    documentsStatus.textContent = 'Документ удалён.';
+  } catch (error) { documentsStatus.textContent = error.message; }
+}
 
 async function loadSettings() {
   const response = await fetch('/api/admin/settings');
@@ -15,6 +75,10 @@ async function loadSettings() {
   loginPanel.hidden = true;
   settingsPanel.hidden = false;
   keyStatus.textContent = data.configured ? 'Ключ сохранён. Чтобы заменить его, вставьте новый.' : 'Ключ пока не добавлен.';
+}
+
+for (const button of document.querySelectorAll('[data-tab]')) {
+  button.addEventListener('click', () => switchTab(button.dataset.tab));
 }
 
 document.querySelector('#login-form').addEventListener('submit', async event => {
@@ -33,8 +97,41 @@ document.querySelector('#login-form').addEventListener('submit', async event => 
     if (!response.ok) throw new Error(data.error);
     form.reset();
     await loadSettings();
+    switchTab('settings');
   } catch (error) {
     loginStatus.textContent = error.message || 'Не удалось войти.';
+  } finally { button.disabled = false; }
+});
+
+document.querySelector('#documents-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const input = document.querySelector('#document-files');
+  const files = [...input.files];
+  if (!files.length) return;
+  const button = form.querySelector('button');
+  button.disabled = true;
+  documentsStatus.textContent = 'Загружаем документы…';
+  const errors = [];
+  let added = 0;
+  try {
+    for (const file of files) {
+      try {
+        const response = await fetch('/api/admin/documents', {
+          method: 'POST',
+          headers: { 'X-File-Name': encodeURIComponent(file.name) },
+          body: file
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Не удалось загрузить файл.');
+        added += 1;
+      } catch (error) { errors.push(`${file.name}: ${error.message}`); }
+    }
+    input.value = '';
+    await loadDocuments();
+    documentsStatus.textContent = [added ? `Добавлено документов: ${added}.` : '', ...errors].filter(Boolean).join(' ');
+  } catch (error) {
+    documentsStatus.textContent = error.message || 'Не удалось обновить список документов.';
   } finally { button.disabled = false; }
 });
 

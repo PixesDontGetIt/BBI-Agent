@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Настройки — Помощник абитуриента</title>
+  <title>Админ-панель — Помощник абитуриента</title>
   <link rel="stylesheet" href="/styles.css">
   <script src="/admin.js" defer></script>
 </head>
@@ -20,7 +20,7 @@
       <section class="admin-card" id="login-panel">
         <p class="eyebrow">АДМИН-ПАНЕЛЬ</p>
         <h1>Вход</h1>
-        <p class="subtitle">Войдите, чтобы настроить подключение к Gemini.</p>
+        <p class="subtitle">Войдите, чтобы управлять настройками и документами.</p>
         <form id="login-form" class="stack-form">
           <label for="username">Логин</label>
           <input id="username" name="username" autocomplete="username" required>
@@ -34,28 +34,43 @@
       <section class="admin-card" id="settings-panel" hidden>
         <div class="settings-head">
           <div>
-            <p class="eyebrow">АДМИН-ПАНЕЛЬ / НАСТРОЙКИ</p>
-            <h1>Настройки</h1>
+            <p class="eyebrow">АДМИН-ПАНЕЛЬ</p>
+            <h1 id="admin-title">Настройки</h1>
           </div>
           <button class="text-button" id="logout-button" type="button">Выйти</button>
         </div>
         <nav class="admin-tabs" aria-label="Разделы админ-панели">
-          <span class="admin-tab" aria-current="page">Настройки</span>
+          <button class="admin-tab active" id="settings-tab-button" type="button" aria-current="page" data-tab="settings">Настройки</button>
+          <button class="admin-tab" id="documents-tab-button" type="button" data-tab="documents">База документов</button>
         </nav>
-        <div class="settings-section">
-          <div class="provider-icon" aria-hidden="true">✳</div>
-          <div>
-            <h2>Gemini API</h2>
-            <p class="subtitle">Ключ нужен для ответов в чате. Он сохраняется на этом компьютере и не показывается посетителям.</p>
+        <div id="settings-content">
+          <div class="settings-section">
+            <div class="provider-icon" aria-hidden="true">✳</div>
+            <div>
+              <h2>Gemini API</h2>
+              <p class="subtitle">Ключ нужен для ответов в чате. Он сохраняется на этом компьютере и не показывается посетителям.</p>
+            </div>
           </div>
+          <p class="key-status" id="key-status"></p>
+          <form id="settings-form" class="stack-form">
+            <label for="api-key">API-ключ</label>
+            <input id="api-key" type="password" autocomplete="off" placeholder="Вставьте ключ Gemini" required>
+            <button class="primary-button" type="submit">Сохранить ключ</button>
+          </form>
+          <p class="feedback" id="settings-status" role="status"></p>
         </div>
-        <p class="key-status" id="key-status"></p>
-        <form id="settings-form" class="stack-form">
-          <label for="api-key">API-ключ</label>
-          <input id="api-key" type="password" autocomplete="off" placeholder="Вставьте ключ Gemini" required>
-          <button class="primary-button" type="submit">Сохранить ключ</button>
-        </form>
-        <p class="feedback" id="settings-status" role="status"></p>
+        <div id="documents-content" hidden>
+          <p class="subtitle documents-intro">Добавьте документы, по которым помощник будет отвечать абитуриентам. Если ответа в них нет, он сообщит об этом.</p>
+          <form id="documents-form" class="stack-form">
+            <label for="document-files">Выберите документы</label>
+            <input id="document-files" type="file" accept=".pdf,.doc,.docx,.txt,.md,.markdown,.rtf,.odt,.html,.htm,.csv,.tsv,.json,.xml,.log" multiple required>
+            <p class="file-hint">PDF, DOC, DOCX, TXT, MD, RTF, ODT, HTML, CSV, JSON, XML и LOG. До 10 МБ на файл.</p>
+            <button class="primary-button" type="submit">Добавить документы</button>
+          </form>
+          <p class="feedback" id="documents-status" role="status"></p>
+          <div class="document-list-head"><h2>Загруженные документы</h2></div>
+          <ul class="document-list" id="documents-list"></ul>
+        </div>
       </section>
     </main>
   </div>

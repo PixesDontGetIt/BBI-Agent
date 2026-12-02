@@ -5,11 +5,14 @@ const settingsStatus = document.querySelector('#settings-status');
 const keyStatus = document.querySelector('#key-status');
 const documentsStatus = document.querySelector('#documents-status');
 const documentsList = document.querySelector('#documents-list');
+const questionsStatus = document.querySelector('#questions-status');
+const questionsList = document.querySelector('#questions-list');
 
 function switchTab(tab) {
-  document.querySelector('#admin-title').textContent = tab === 'documents' ? 'База документов' : 'Настройки';
+  document.querySelector('#admin-title').textContent = { settings: 'Настройки', documents: 'База документов', questions: 'База вопросов' }[tab];
   document.querySelector('#settings-content').hidden = tab !== 'settings';
   document.querySelector('#documents-content').hidden = tab !== 'documents';
+  document.querySelector('#questions-content').hidden = tab !== 'questions';
   for (const button of document.querySelectorAll('[data-tab]')) {
     const active = button.dataset.tab === tab;
     button.classList.toggle('active', active);
@@ -17,6 +20,52 @@ function switchTab(tab) {
     else button.removeAttribute('aria-current');
   }
   if (tab === 'documents') loadDocuments().catch(() => { documentsStatus.textContent = 'Не удалось загрузить список документов.'; });
+  if (tab === 'questions') loadQuestions().catch(() => { questionsStatus.textContent = 'Не удалось загрузить базу вопросов.'; });
+}
+
+async function loadQuestions() {
+  const response = await fetch('/api/admin/questions');
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Не удалось загрузить базу вопросов.');
+  questionsList.replaceChildren();
+  if (!data.questions.length) {
+    const empty = document.createElement('li');
+    empty.className = 'empty-documents';
+    empty.textContent = 'Записей пока нет.';
+    questionsList.append(empty);
+    return;
+  }
+  for (const entry of data.questions) {
+    const item = document.createElement('li');
+    item.className = 'document-item question-item';
+    const details = document.createElement('div');
+    const question = document.createElement('span');
+    question.className = 'document-name';
+    question.textContent = entry.question;
+    const answer = document.createElement('span');
+    answer.className = 'question-answer';
+    answer.textContent = entry.answer;
+    details.append(question, answer);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'delete-button';
+    remove.textContent = 'Удалить';
+    remove.addEventListener('click', () => removeQuestion(entry));
+    item.append(details, remove);
+    questionsList.append(item);
+  }
+}
+
+async function removeQuestion(entry) {
+  if (!confirm(`Удалить вопрос «${entry.question}»?`)) return;
+  questionsStatus.textContent = '';
+  try {
+    const response = await fetch(`/api/admin/questions/${entry.id}`, { method: 'DELETE' });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Не удалось удалить запись.');
+    await loadQuestions();
+    questionsStatus.textContent = 'Запись удалена.';
+  } catch (error) { questionsStatus.textContent = error.message; }
 }
 
 async function loadDocuments() {
@@ -132,6 +181,31 @@ document.querySelector('#documents-form').addEventListener('submit', async event
     documentsStatus.textContent = [added ? `Добавлено документов: ${added}.` : '', ...errors].filter(Boolean).join(' ');
   } catch (error) {
     documentsStatus.textContent = error.message || 'Не удалось обновить список документов.';
+  } finally { button.disabled = false; }
+});
+
+document.querySelector('#questions-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button');
+  button.disabled = true;
+  questionsStatus.textContent = '';
+  try {
+    const response = await fetch('/api/admin/questions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        question: document.querySelector('#example-question').value,
+        answer: document.querySelector('#example-answer').value
+      })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Не удалось добавить запись.');
+    form.reset();
+    await loadQuestions();
+    questionsStatus.textContent = 'Запись добавлена.';
+  } catch (error) {
+    questionsStatus.textContent = error.message || 'Не удалось добавить запись.';
   } finally { button.disabled = false; }
 });
 

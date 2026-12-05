@@ -4,6 +4,8 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { join, extname } from 'node:path';
 import { addDocument, deleteDocument, DocumentError, listDocuments, noAnswer, readUpload, selectPassages, validEvidence } from './documents.js';
 import { addQuestion, deleteQuestion, listQuestions, styleExamples, QuestionError } from './questions.js';
+import { addChatMessage, awaitSpecialist, chatMessages, chatSnapshot, createChat, findChatBySession, handoffDetail, HandoffError, listHandoffs, replyToHandoff, transferChat } from './handoffs.js';
+import { handoffReason } from './handoff-rules.js';
 
 const host = '127.0.0.1';
 const port = Number(process.env.PORT || 3000);
@@ -13,6 +15,7 @@ const publicDir = join(import.meta.dirname, 'public');
 const dataDir = process.env.DATA_DIR || join(import.meta.dirname, '.data');
 const settingsFile = join(dataDir, 'settings.json');
 const sessions = new Set();
+const chatsInProgress = new Set();
 const mimeTypes = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8' };
 
 function send(res, status, data, headers = {}) {
@@ -30,6 +33,17 @@ function sameText(a, b) {
 function isAdmin(req) {
   const token = req.headers.cookie?.match(/(?:^|;\s*)admin_session=([a-f0-9]{64})(?:;|$)/)?.[1];
   return Boolean(token && sessions.has(token));
+}
+
+function visitorChat(req) {
+  const token = req.headers.cookie?.match(/(?:^|;\s*)visitor_session=([a-f0-9]{64})(?:;|$)/)?.[1];
+  const existing = token && findChatBySession(token);
+  if (existing) return { chat: existing, headers: {} };
+  const newToken = randomBytes(32).toString('hex');
+  return {
+    chat: createChat(newToken),
+    headers: { 'Set-Cookie': `visitor_session=${newToken}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000` }
+  };
 }
 
 function sameOrigin(req) {
@@ -150,19 +164,63 @@ const server = createServer(async (req, res) => {
         deleteQuestion(path.slice('/api/admin/questions/'.length));
         return send(res, 200, { ok: true });
       }
+      if (path === '/api/admin/handoffs' && req.method === 'GET') {
+        if (!isAdmin(req)) return send(res, 401, { error: 'Требуется вход.' });
+        return send(res, 200, { chats: listHandoffs() });
+      }
+      const handoffId = path.match(/^\/api\/admin\/handoffs\/(\d+)$/)?.[1];
+      if (handoffId && req.method === 'GET') {
+        if (!isAdmin(req)) return send(res, 401, { error: 'Требуется вход.' });
+        return send(res, 200, { chat: handoffDetail(handoffId) });
+      }
+      const replyId = path.match(/^\/api\/admin\/handoffs\/(\d+)\/reply$/)?.[1];
+      if (replyId && req.method === 'POST') {
+        if (!isAdmin(req)) return send(res, 401, { error: 'Требуется вход.' });
+        const { text } = await bodyJson(req);
+        return send(res, 200, { chat: replyToHandoff(replyId, text) });
+      }
+      if (path === '/api/chat/history' && req.method === 'GET') {
+        const { chat, headers } = visitorChat(req);
+        return send(res, 200, chatSnapshot(chat.id), headers);
+      }
       if (path === '/api/chat' && req.method === 'POST') {
-        const { messages } = await bodyJson(req);
-        if (!Array.isArray(messages) || messages.length < 1 || messages.length > 20 ||
-            messages.some(message => !message || !['user', 'assistant'].includes(message.role) || typeof message.text !== 'string' || !message.text.trim() || message.text.length > 4000) ||
-            messages.at(-1).role !== 'user') return send(res, 400, { error: 'Введите вопрос длиной до 4000 символов.' });
-        const documents = await listDocuments(true);
-        if (!documents.length) return send(res, 200, { answer: noAnswer, sources: [] });
-        const passages = selectPassages(documents, messages.filter(message => message.role === 'user').slice(-3).map(message => message.text).join(' '));
-        if (!passages.length) return send(res, 200, { answer: noAnswer, sources: [] });
-        const apiKey = await getKey();
-        if (!apiKey) return send(res, 503, { error: 'Чат пока не настроен. Администратору нужно добавить Gemini API-ключ.' });
-        try { return send(res, 200, await answer(messages, apiKey, passages)); }
-        catch (error) { return send(res, 502, { error: error.message }); }
+        const { message } = await bodyJson(req);
+        if (typeof message !== 'string' || !message.trim() || message.length > 4000) return send(res, 400, { error: 'Введите вопрос длиной до 4000 символов.' });
+        const { chat, headers } = visitorChat(req);
+        if (chatsInProgress.has(chat.id)) return send(res, 409, { error: 'Предыдущий вопрос ещё обрабатывается.' }, headers);
+        chatsInProgress.add(chat.id);
+        try {
+          addChatMessage(chat.id, 'user', message.trim());
+          if (chat.state !== 'bot') {
+            awaitSpecialist(chat.id);
+            return send(res, 200, chatSnapshot(chat.id), headers);
+          }
+          const reason = handoffReason(message);
+          if (reason) {
+            transferChat(chat.id, reason);
+            return send(res, 200, chatSnapshot(chat.id), headers);
+          }
+          const documents = await listDocuments(true);
+          if (!documents.length) {
+            transferChat(chat.id, 'insufficient');
+            return send(res, 200, chatSnapshot(chat.id), headers);
+          }
+          const messages = chatMessages(chat.id).filter(item => item.sender === 'user' || item.sender === 'assistant')
+            .slice(-19).map(item => ({ role: item.sender === 'user' ? 'user' : 'assistant', text: item.text }));
+          const passages = selectPassages(documents, messages.filter(item => item.role === 'user').slice(-3).map(item => item.text).join(' '));
+          if (!passages.length) {
+            transferChat(chat.id, 'insufficient');
+            return send(res, 200, chatSnapshot(chat.id), headers);
+          }
+          const apiKey = await getKey();
+          if (!apiKey) return send(res, 503, { error: 'Чат пока не настроен. Администратору нужно добавить Gemini API-ключ.' }, headers);
+          try {
+            const result = await answer(messages, apiKey, passages);
+            if (result.answer === noAnswer) transferChat(chat.id, 'insufficient');
+            else addChatMessage(chat.id, 'assistant', result.answer, result.sources);
+            return send(res, 200, chatSnapshot(chat.id), headers);
+          } catch (error) { return send(res, 502, { error: error.message }, headers); }
+        } finally { chatsInProgress.delete(chat.id); }
       }
       return send(res, 404, { error: 'Не найдено.' });
     }
@@ -174,7 +232,7 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': mimeTypes[extname(filename)], 'Cache-Control': 'no-store' });
     res.end(content);
   } catch (error) {
-    if (error instanceof DocumentError || error instanceof QuestionError || error.message === 'Слишком большой запрос.' || error.message === 'Неверный формат запроса.') return send(res, 400, { error: error.message });
+    if (error instanceof DocumentError || error instanceof QuestionError || error instanceof HandoffError || error.message === 'Слишком большой запрос.' || error.message === 'Неверный формат запроса.') return send(res, 400, { error: error.message });
     console.error(error);
     send(res, 500, { error: 'Ошибка сервера.' });
   }

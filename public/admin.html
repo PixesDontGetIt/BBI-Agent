@@ -43,6 +43,7 @@
           <button class="admin-tab active" id="settings-tab-button" type="button" aria-current="page" data-tab="settings">Настройки</button>
           <button class="admin-tab" id="documents-tab-button" type="button" data-tab="documents">База документов</button>
           <button class="admin-tab" id="questions-tab-button" type="button" data-tab="questions">База вопросов</button>
+          <button class="admin-tab" id="handoffs-tab-button" type="button" data-tab="handoffs">Переданные вопросы</button>
         </nav>
         <div id="settings-content">
           <div class="settings-section">
@@ -84,6 +85,34 @@
           <p class="feedback" id="questions-status" role="status"></p>
           <div class="document-list-head"><h2>Записи в базе</h2></div>
           <ul class="document-list" id="questions-list"></ul>
+        </div>
+        <div id="handoffs-content" hidden>
+          <p class="subtitle documents-intro">Здесь появляются обращения, переданные специалисту. Выберите чат и ответьте посетителю.</p>
+          <div class="handoff-layout">
+            <section class="handoff-list-panel" aria-label="Список чатов">
+              <div class="handoff-panel-heading">
+                <h2>Чаты</h2>
+                <span id="handoff-count" class="handoff-count"></span>
+              </div>
+              <ul id="handoff-list" class="handoff-list"></ul>
+            </section>
+            <section class="handoff-thread" aria-label="Переписка">
+              <div id="handoff-empty" class="handoff-empty">Выберите чат из списка.</div>
+              <div id="handoff-detail" class="handoff-detail" hidden>
+                <div class="handoff-thread-head">
+                  <h2 id="handoff-name"></h2>
+                  <p id="handoff-reason" class="handoff-reason"></p>
+                </div>
+                <div id="handoff-messages" class="handoff-messages" role="log" aria-live="polite"></div>
+                <form id="handoff-reply-form" class="handoff-reply-form">
+                  <label class="sr-only" for="handoff-reply">Ответ посетителю</label>
+                  <textarea id="handoff-reply" rows="2" maxlength="4000" placeholder="Напишите ответ посетителю..." required></textarea>
+                  <button class="send-button" type="submit">Ответить</button>
+                </form>
+                <p id="handoff-status" class="handoff-status" role="status"></p>
+              </div>
+            </section>
+          </div>
         </div>
       </section>
     </main>

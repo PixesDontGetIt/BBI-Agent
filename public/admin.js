@@ -7,12 +7,21 @@ const documentsStatus = document.querySelector('#documents-status');
 const documentsList = document.querySelector('#documents-list');
 const questionsStatus = document.querySelector('#questions-status');
 const questionsList = document.querySelector('#questions-list');
+const handoffList = document.querySelector('#handoff-list');
+const handoffStatus = document.querySelector('#handoff-status');
+let activeTab = 'settings';
+let selectedChatId = null;
+let handoffLoading = false;
+const reasonLabels = { insufficient: 'Не хватило информации для ответа', request: 'Посетитель попросил специалиста', abuse: 'Нецензурное оскорбление вуза' };
 
 function switchTab(tab) {
-  document.querySelector('#admin-title').textContent = { settings: 'Настройки', documents: 'База документов', questions: 'База вопросов' }[tab];
+  activeTab = tab;
+  document.querySelector('#admin-title').textContent = { settings: 'Настройки', documents: 'База документов', questions: 'База вопросов', handoffs: 'Переданные вопросы' }[tab];
+  document.querySelector('.admin-main').classList.toggle('handoff-wide', tab === 'handoffs');
   document.querySelector('#settings-content').hidden = tab !== 'settings';
   document.querySelector('#documents-content').hidden = tab !== 'documents';
   document.querySelector('#questions-content').hidden = tab !== 'questions';
+  document.querySelector('#handoffs-content').hidden = tab !== 'handoffs';
   for (const button of document.querySelectorAll('[data-tab]')) {
     const active = button.dataset.tab === tab;
     button.classList.toggle('active', active);
@@ -21,7 +30,101 @@ function switchTab(tab) {
   }
   if (tab === 'documents') loadDocuments().catch(() => { documentsStatus.textContent = 'Не удалось загрузить список документов.'; });
   if (tab === 'questions') loadQuestions().catch(() => { questionsStatus.textContent = 'Не удалось загрузить базу вопросов.'; });
+  if (tab === 'handoffs') refreshHandoffs();
 }
+
+function renderHandoffChat(chat) {
+  document.querySelector('#handoff-empty').hidden = true;
+  document.querySelector('#handoff-detail').hidden = false;
+  document.querySelector('#handoff-name').textContent = `Посетитель #${chat.id}`;
+  document.querySelector('#handoff-reason').textContent = `${reasonLabels[chat.reason] || 'Передано специалисту'} · ${chat.state === 'pending' ? 'Ожидает ответа' : 'Ответ отправлен'}`;
+  const messages = document.querySelector('#handoff-messages');
+  const nearBottom = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 70;
+  messages.replaceChildren();
+  for (const entry of chat.messages) {
+    const bubble = document.createElement('div');
+    bubble.className = `handoff-message ${entry.sender}`;
+    const meta = document.createElement('span');
+    meta.className = 'handoff-message-meta';
+    const who = { user: 'Посетитель', assistant: 'Помощник', admin: 'Вы' }[entry.sender];
+    meta.textContent = `${who} · ${new Date(entry.createdAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`;
+    const text = document.createElement('span');
+    text.textContent = entry.text;
+    bubble.append(meta, text);
+    messages.append(bubble);
+  }
+  if (nearBottom) messages.scrollTop = messages.scrollHeight;
+}
+
+async function loadSelectedHandoff() {
+  if (!selectedChatId) {
+    document.querySelector('#handoff-empty').hidden = false;
+    document.querySelector('#handoff-detail').hidden = true;
+    return;
+  }
+  const response = await fetch(`/api/admin/handoffs/${selectedChatId}`);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Не удалось открыть чат.');
+  renderHandoffChat(data.chat);
+}
+
+async function loadHandoffs() {
+  const response = await fetch('/api/admin/handoffs');
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Не удалось загрузить чаты.');
+  handoffList.replaceChildren();
+  document.querySelector('#handoff-count').textContent = String(data.chats.length);
+  if (!data.chats.some(chat => chat.id === selectedChatId)) selectedChatId = data.chats[0]?.id || null;
+  if (!data.chats.length) {
+    const empty = document.createElement('li');
+    empty.className = 'handoff-list-empty';
+    empty.textContent = 'Переданных вопросов пока нет.';
+    handoffList.append(empty);
+  }
+  for (const chat of data.chats) {
+    const item = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `handoff-list-button${chat.id === selectedChatId ? ' active' : ''}`;
+    const top = document.createElement('span');
+    top.className = 'handoff-list-top';
+    const name = document.createElement('span');
+    name.className = 'handoff-list-name';
+    name.textContent = `Посетитель #${chat.id}`;
+    const time = document.createElement('span');
+    time.className = 'handoff-list-time';
+    time.textContent = new Date(chat.updatedAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    top.append(name, time);
+    const preview = document.createElement('span');
+    preview.className = 'handoff-list-preview';
+    preview.textContent = `${chat.lastSender === 'admin' ? 'Вы: ' : ''}${chat.lastMessage || ''}`;
+    const badge = document.createElement('span');
+    badge.className = `handoff-badge ${chat.state}`;
+    badge.textContent = chat.state === 'pending' ? 'Ожидает ответа' : 'Ответ отправлен';
+    button.append(top, preview, badge);
+    button.addEventListener('click', async () => {
+      selectedChatId = chat.id;
+      for (const other of handoffList.querySelectorAll('button')) other.classList.remove('active');
+      button.classList.add('active');
+      handoffStatus.textContent = '';
+      try { await loadSelectedHandoff(); }
+      catch (error) { handoffStatus.textContent = error.message; }
+    });
+    item.append(button);
+    handoffList.append(item);
+  }
+  await loadSelectedHandoff();
+}
+
+async function refreshHandoffs() {
+  if (handoffLoading || activeTab !== 'handoffs' || document.querySelector('#settings-panel').hidden) return;
+  handoffLoading = true;
+  try { await loadHandoffs(); }
+  catch (error) { handoffStatus.textContent = error.message || 'Не удалось обновить чаты.'; }
+  finally { handoffLoading = false; }
+}
+
+setInterval(refreshHandoffs, 4000);
 
 async function loadQuestions() {
   const response = await fetch('/api/admin/questions');
@@ -207,6 +310,32 @@ document.querySelector('#questions-form').addEventListener('submit', async event
   } catch (error) {
     questionsStatus.textContent = error.message || 'Не удалось добавить запись.';
   } finally { button.disabled = false; }
+});
+
+document.querySelector('#handoff-reply-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!selectedChatId) return;
+  const form = event.currentTarget;
+  const input = document.querySelector('#handoff-reply');
+  const text = input.value.trim();
+  if (!text) return;
+  const button = form.querySelector('button');
+  button.disabled = true;
+  handoffStatus.textContent = '';
+  try {
+    const response = await fetch(`/api/admin/handoffs/${selectedChatId}/reply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Не удалось отправить ответ.');
+    input.value = '';
+    renderHandoffChat(data.chat);
+    await loadHandoffs();
+    handoffStatus.textContent = 'Ответ отправлен.';
+  } catch (error) { handoffStatus.textContent = error.message; }
+  finally { button.disabled = false; }
 });
 
 document.querySelector('#settings-form').addEventListener('submit', async event => {

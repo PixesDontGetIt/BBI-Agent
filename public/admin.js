@@ -7,6 +7,7 @@ const documentsStatus = document.querySelector('#documents-status');
 const documentsList = document.querySelector('#documents-list');
 const questionsStatus = document.querySelector('#questions-status');
 const questionsList = document.querySelector('#questions-list');
+const rulesStatus = document.querySelector('#rules-status');
 const handoffList = document.querySelector('#handoff-list');
 const handoffStatus = document.querySelector('#handoff-status');
 let activeTab = 'settings';
@@ -16,11 +17,12 @@ const reasonLabels = { insufficient: 'Не хватило информации �
 
 function switchTab(tab) {
   activeTab = tab;
-  document.querySelector('#admin-title').textContent = { settings: 'Настройки', documents: 'База документов', questions: 'База вопросов', handoffs: 'Переданные вопросы' }[tab];
+  document.querySelector('#admin-title').textContent = { settings: 'Настройки', documents: 'База документов', questions: 'База вопросов', rules: 'Правила', handoffs: 'Переданные вопросы' }[tab];
   document.querySelector('.admin-main').classList.toggle('handoff-wide', tab === 'handoffs');
   document.querySelector('#settings-content').hidden = tab !== 'settings';
   document.querySelector('#documents-content').hidden = tab !== 'documents';
   document.querySelector('#questions-content').hidden = tab !== 'questions';
+  document.querySelector('#rules-content').hidden = tab !== 'rules';
   document.querySelector('#handoffs-content').hidden = tab !== 'handoffs';
   for (const button of document.querySelectorAll('[data-tab]')) {
     const active = button.dataset.tab === tab;
@@ -30,7 +32,16 @@ function switchTab(tab) {
   }
   if (tab === 'documents') loadDocuments().catch(() => { documentsStatus.textContent = 'Не удалось загрузить список документов.'; });
   if (tab === 'questions') loadQuestions().catch(() => { questionsStatus.textContent = 'Не удалось загрузить базу вопросов.'; });
+  if (tab === 'rules') loadRules().catch(() => { rulesStatus.textContent = 'Не удалось загрузить правила.'; });
   if (tab === 'handoffs') refreshHandoffs();
+}
+
+async function loadRules() {
+  const response = await fetch('/api/admin/rules');
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Не удалось загрузить правила.');
+  document.querySelector('#rule-prohibitions').value = data.prohibitions;
+  document.querySelector('#rule-instructions').value = data.instructions;
 }
 
 function renderHandoffChat(chat) {
@@ -310,6 +321,27 @@ document.querySelector('#questions-form').addEventListener('submit', async event
   } catch (error) {
     questionsStatus.textContent = error.message || 'Не удалось добавить запись.';
   } finally { button.disabled = false; }
+});
+
+document.querySelector('#rules-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = event.currentTarget.querySelector('button');
+  button.disabled = true;
+  rulesStatus.textContent = '';
+  try {
+    const response = await fetch('/api/admin/rules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prohibitions: document.querySelector('#rule-prohibitions').value,
+        instructions: document.querySelector('#rule-instructions').value
+      })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Не удалось сохранить правила.');
+    rulesStatus.textContent = 'Правила сохранены.';
+  } catch (error) { rulesStatus.textContent = error.message || 'Не удалось сохранить правила.'; }
+  finally { button.disabled = false; }
 });
 
 document.querySelector('#handoff-reply-form').addEventListener('submit', async event => {

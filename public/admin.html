@@ -43,6 +43,7 @@
           <button class="admin-tab active" id="settings-tab-button" type="button" aria-current="page" data-tab="settings">Настройки</button>
           <button class="admin-tab" id="documents-tab-button" type="button" data-tab="documents">База документов</button>
           <button class="admin-tab" id="questions-tab-button" type="button" data-tab="questions">База вопросов</button>
+          <button class="admin-tab" id="rules-tab-button" type="button" data-tab="rules">Правила</button>
           <button class="admin-tab" id="handoffs-tab-button" type="button" data-tab="handoffs">Переданные вопросы</button>
         </nav>
         <div id="settings-content">
@@ -85,6 +86,17 @@
           <p class="feedback" id="questions-status" role="status"></p>
           <div class="document-list-head"><h2>Записи в базе</h2></div>
           <ul class="document-list" id="questions-list"></ul>
+        </div>
+        <div id="rules-content" hidden>
+          <p class="subtitle documents-intro">Укажите, чего помощнику делать нельзя и как ему следует отвечать. Факты для ответов он по-прежнему берёт только из документов.</p>
+          <form id="rules-form" class="stack-form">
+            <label for="rule-prohibitions">Запреты</label>
+            <textarea id="rule-prohibitions" rows="6" maxlength="10000" placeholder="Например: не обещать зачисление и не придумывать сроки"></textarea>
+            <label for="rule-instructions">Указания</label>
+            <textarea id="rule-instructions" rows="6" maxlength="10000" placeholder="Например: отвечать кратко и указывать источник"></textarea>
+            <button class="primary-button" type="submit">Сохранить правила</button>
+          </form>
+          <p class="feedback" id="rules-status" role="status"></p>
         </div>
         <div id="handoffs-content" hidden>
           <p class="subtitle documents-intro">Здесь появляются обращения, переданные специалисту. Выберите чат и ответьте посетителю.</p>

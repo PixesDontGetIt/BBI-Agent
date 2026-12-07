@@ -1,22 +1,25 @@
-const form = document.querySelector('#chat-form');
-const input = document.querySelector('#question');
+const chatForm = document.querySelector('#chat-form');
+const questionInput = document.querySelector('#question');
 const messagesElement = document.querySelector('#messages');
 const emptyState = document.querySelector('#empty-state');
-const status = document.querySelector('#chat-status');
+const statusElement = document.querySelector('#chat-status');
 const sendButton = document.querySelector('#send-button');
 let lastMessageId = 0;
-let sending = false;
-let firstLoad;
+let isSending = false;
+let initialHistoryLoad;
 
+// Пустое сообщение очищает подсказку; ошибки подсвечиваются отдельным классом.
 function showStatus(text, error = false) {
-  status.textContent = text;
-  status.classList.toggle('error', error);
+  statusElement.textContent = text;
+  statusElement.classList.toggle('error', error);
 }
 
 function appendMessage(sender, text, sources = []) {
+  // Сообщение администратора выглядит как ответ, но имеет подпись «Специалист».
   emptyState.remove();
   const row = document.createElement('div');
   row.className = `message-row ${sender === 'user' ? 'user' : 'assistant'}`;
+
   if (sender === 'admin') {
     const label = document.createElement('span');
     label.className = 'message-sender';
@@ -27,6 +30,7 @@ function appendMessage(sender, text, sources = []) {
   bubble.className = 'message-bubble';
   bubble.textContent = text;
   row.append(bubble);
+
   if (sources.length) {
     const sourceLine = document.createElement('div');
     sourceLine.className = 'message-sources';
@@ -39,19 +43,25 @@ function appendMessage(sender, text, sources = []) {
 }
 
 function applySnapshot(snapshot) {
+  // Сервер присылает всю историю. lastMessageId отмечает уже показанную часть.
   if (!snapshot.messages.length && !emptyState.isConnected) messagesElement.append(emptyState);
+
+  // Опрос истории может вернуть уже показанные сообщения. Добавляем только новые.
   for (const message of snapshot.messages) {
     if (message.id <= lastMessageId) continue;
     appendMessage(message.sender, message.text, message.sources || []);
     lastMessageId = message.id;
   }
+
   if (snapshot.state === 'pending') showStatus('Ожидаем ответа специалиста. Вы можете дополнить вопрос.');
   else if (snapshot.state === 'answered') showStatus('Специалист ответил. Вы можете написать ещё одно сообщение.');
   else showStatus('');
 }
 
 async function refreshHistory() {
-  if (sending) return;
+  // Пока отправляем вопрос, ответ POST сам принесёт новую историю. Параллельный
+  // опрос мог бы обновить экран в середине временного состояния «Пишу ответ…».
+  if (isSending) return;
   try {
     const response = await fetch('/api/chat/history');
     const data = await response.json();
@@ -60,24 +70,27 @@ async function refreshHistory() {
   } catch (error) { showStatus(error.message || 'Не удалось обновить чат.', true); }
 }
 
-input.addEventListener('keydown', event => {
+questionInput.addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault();
-    form.requestSubmit();
+    chatForm.requestSubmit();
   }
 });
 
-form.addEventListener('submit', async event => {
+chatForm.addEventListener('submit', async event => {
   event.preventDefault();
-  const question = input.value.trim();
-  if (!question || sending) return;
-  sending = true;
+  const question = questionInput.value.trim();
+  if (!question || isSending) return;
+  isSending = true;
   sendButton.disabled = true;
-  await firstLoad;
-  input.value = '';
+  // Дожидаемся первого чтения истории, чтобы сохранить порядок сообщений.
+  await initialHistoryLoad;
+  questionInput.value = '';
   showStatus('');
-  const optimistic = appendMessage('user', question);
-  const pending = appendMessage('assistant', 'Пишу ответ…');
+
+  // Показываем вопрос сразу, пока сервер готовит ответ.
+  const optimisticMessage = appendMessage('user', question);
+  const pendingMessage = appendMessage('assistant', 'Пишу ответ…');
   try {
     const response = await fetch('/api/chat', {
       method: 'POST',
@@ -86,21 +99,23 @@ form.addEventListener('submit', async event => {
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Не удалось отправить вопрос.');
-    optimistic.remove();
-    pending.remove();
+    optimisticMessage.remove();
+    pendingMessage.remove();
+    // Заменяем временные сообщения подтверждённой историей сервера.
     applySnapshot(data);
   } catch (error) {
-    optimistic.remove();
-    pending.remove();
-    sending = false;
+    optimisticMessage.remove();
+    pendingMessage.remove();
+    isSending = false;
+    // Вопрос мог сохраниться на сервере даже при ошибке ответа HTTP.
     await refreshHistory();
     showStatus(error.message || 'Не удалось отправить вопрос.', true);
   } finally {
-    sending = false;
+    isSending = false;
     sendButton.disabled = false;
-    input.focus();
+    questionInput.focus();
   }
 });
 
-firstLoad = refreshHistory();
+initialHistoryLoad = refreshHistory();
 setInterval(refreshHistory, 4000);

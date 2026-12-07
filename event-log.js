@@ -1,41 +1,59 @@
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const dataDir = process.env.DATA_DIR || join(import.meta.dirname, '.data');
-const file = join(dataDir, 'event-log.csv');
-const header = 'case_id,timestamp,activity,category,action\r\n';
+const dataDirectory = process.env.DATA_DIR || join(import.meta.dirname, '.data');
+const logFile = join(dataDirectory, 'event-log.csv');
+const csvHeader = 'case_id,timestamp,activity,category,action\r\n';
 const categories = ['Быт', 'Льготы', 'Поступление', 'Обучение'];
 
-function ensureFile() {
-  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  if (!existsSync(file)) {
-    try { writeFileSync(file, `\uFEFF${header}`, { flag: 'wx', mode: 0o600 }); }
-    catch (error) { if (error.code !== 'EEXIST') throw error; }
+function ensureLogFile() {
+  // BOM помогает табличным редакторам открыть CSV в UTF-8; права 0600
+  // ограничивают доступ к журналу на локальном компьютере.
+  mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
+  if (!existsSync(logFile)) {
+    try {
+      writeFileSync(logFile, `\uFEFF${csvHeader}`, { flag: 'wx', mode: 0o600 });
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
   }
-  chmodSync(file, 0o600);
+  chmodSync(logFile, 0o600);
 }
 
 function csvCell(value) {
   const text = String(value);
+  // Кавычки и переносы строк экранируем по правилам CSV.
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
-function parseRow(line) {
+function parseCsvRow(line) {
+  // Поля могут содержать запятые и удвоенные кавычки. Читаем их посимвольно,
+  // чтобы вернуть те же пять столбцов, которые записал recordEvent.
   const cells = [];
-  let cell = '';
-  let quoted = false;
+  let currentCell = '';
+  let insideQuotes = false;
+
   for (let index = 0; index < line.length; index++) {
-    const char = line[index];
-    if (char === '"' && quoted && line[index + 1] === '"') { cell += '"'; index++; }
-    else if (char === '"') quoted = !quoted;
-    else if (char === ',' && !quoted) { cells.push(cell); cell = ''; }
-    else cell += char;
+    const character = line[index];
+    if (character === '"' && insideQuotes && line[index + 1] === '"') {
+      currentCell += '"';
+      index++;
+    } else if (character === '"') {
+      insideQuotes = !insideQuotes;
+    } else if (character === ',' && !insideQuotes) {
+      cells.push(currentCell);
+      currentCell = '';
+    } else {
+      currentCell += character;
+    }
   }
-  cells.push(cell);
+  cells.push(currentCell);
   return cells;
 }
 
 export function categoryForQuestion(question) {
+  // Категорию вычисляем по тексту вопроса, чтобы каждый event одного обращения
+  // имел одинаковую категорию. Если ключевых слов нет, это «Поступление».
   const text = question.toLocaleLowerCase('ru');
   if (/льгот|олимпиад|квот|инвалид|сирот|целев|бви|особ[а-яё]* прав|ветеран/u.test(text)) return 'Льготы';
   if (/общежит|жиль|прожив|столов|питани|кампус|проезд|быт/u.test(text)) return 'Быт';
@@ -44,49 +62,57 @@ export function categoryForQuestion(question) {
 }
 
 export function caseIdForMessage(chatId, messageId) {
+  // ID сообщения отличает несколько обращений внутри одного чата.
   return `CHAT-${chatId}-MSG-${messageId}`;
 }
 
 export function recordEvent(caseId, activity, category, action) {
   if (!categories.includes(category)) throw new Error('Неизвестная категория обращения.');
-  ensureFile();
+  ensureLogFile();
   const row = [caseId, new Date().toISOString(), activity, category, action].map(csvCell).join(',');
-  appendFileSync(file, `${row}\r\n`, { encoding: 'utf8' });
+  appendFileSync(logFile, `${row}\r\n`, { encoding: 'utf8' });
 }
 
 export function readEvents() {
-  ensureFile();
-  const content = readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+  // Первая строка — заголовок, последняя пустая строка после CRLF не событие.
+  ensureLogFile();
+  const content = readFileSync(logFile, 'utf8').replace(/^\uFEFF/, '');
   return content.split(/\r?\n/).slice(1).filter(Boolean).map(line => {
-    const [caseId, timestamp, activity, category, action] = parseRow(line);
+    const [caseId, timestamp, activity, category, action] = parseCsvRow(line);
     return { caseId, timestamp, activity, category, action };
   });
 }
 
 export function eventPage(offset = 0, limit = 100) {
+  // В интерфейсе новые события показываются первыми и подгружаются порциями.
   const events = readEvents();
   return { total: events.length, events: events.reverse().slice(offset, offset + limit) };
 }
 
 export function eventSummary() {
+  // Считаем обращения по событию «Принят», а не по числу всех событий:
+  // на один вопрос могут приходиться ответ, передача и ручной ответ.
   const events = readEvents();
-  const firstEvents = new Map();
-  const transferred = new Set();
+  const firstEventsByCase = new Map();
+  const transferredCases = new Set();
   for (const event of events) {
-    if (event.action === 'Принят' && !firstEvents.has(event.caseId)) firstEvents.set(event.caseId, event);
-    if (event.action === 'Передано поддержке') transferred.add(event.caseId);
+    if (event.action === 'Принят' && !firstEventsByCase.has(event.caseId)) {
+      firstEventsByCase.set(event.caseId, event);
+    }
+    if (event.action === 'Передано поддержке') transferredCases.add(event.caseId);
   }
-  const since = Date.now() - 7 * 24 * 60 * 60 * 1000;
+
+  const weekStart = Date.now() - 7 * 24 * 60 * 60 * 1000;
   const byCategory = Object.fromEntries(categories.map(category => [category, 0]));
   let lastWeek = 0;
-  for (const event of firstEvents.values()) {
+  for (const event of firstEventsByCase.values()) {
     if (event.category in byCategory) byCategory[event.category]++;
-    if (Date.parse(event.timestamp) >= since) lastWeek++;
+    if (Date.parse(event.timestamp) >= weekStart) lastWeek++;
   }
-  return { total: firstEvents.size, byCategory, lastWeek, transferred: transferred.size };
+  return { total: firstEventsByCase.size, byCategory, lastWeek, transferred: transferredCases.size };
 }
 
 export function csvContents() {
-  ensureFile();
-  return readFileSync(file);
+  ensureLogFile();
+  return readFileSync(logFile);
 }

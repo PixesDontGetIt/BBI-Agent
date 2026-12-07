@@ -12,28 +12,45 @@ const handoffList = document.querySelector('#handoff-list');
 const handoffStatus = document.querySelector('#handoff-status');
 const eventRows = document.querySelector('#event-rows');
 const eventStatus = document.querySelector('#event-status');
-let eventOffset = 0;
+
+// Состояние страницы хранится только в браузере. Сами документы, чаты и
+// настройки загружаются заново из API при открытии соответствующей вкладки.
+let nextEventOffset = 0;
 let activeTab = 'settings';
 let selectedChatId = null;
-let handoffLoading = false;
-const reasonLabels = { insufficient: 'Не хватило информации для ответа', request: 'Посетитель попросил специалиста', abuse: 'Нецензурное оскорбление вуза' };
+let isLoadingHandoffs = false;
+const reasonLabels = {
+  insufficient: 'Не хватило информации для ответа',
+  request: 'Посетитель попросил специалиста',
+  abuse: 'Нецензурное оскорбление вуза'
+};
+const tabTitles = {
+  settings: 'Настройки',
+  documents: 'База документов',
+  questions: 'База вопросов',
+  rules: 'Правила',
+  handoffs: 'Переданные вопросы',
+  events: 'Журнал событий'
+};
 
 function switchTab(tab) {
+  // Показываем одну секцию и подсвечиваем соответствующую кнопку навигации.
   activeTab = tab;
-  document.querySelector('#admin-title').textContent = { settings: 'Настройки', documents: 'База документов', questions: 'База вопросов', rules: 'Правила', handoffs: 'Переданные вопросы', events: 'Журнал событий' }[tab];
+  document.querySelector('#admin-title').textContent = tabTitles[tab];
   document.querySelector('.admin-main').classList.toggle('handoff-wide', tab === 'handoffs' || tab === 'events');
-  document.querySelector('#settings-content').hidden = tab !== 'settings';
-  document.querySelector('#documents-content').hidden = tab !== 'documents';
-  document.querySelector('#questions-content').hidden = tab !== 'questions';
-  document.querySelector('#rules-content').hidden = tab !== 'rules';
-  document.querySelector('#handoffs-content').hidden = tab !== 'handoffs';
-  document.querySelector('#events-content').hidden = tab !== 'events';
+
+  for (const section of Object.keys(tabTitles)) {
+    document.querySelector(`#${section}-content`).hidden = tab !== section;
+  }
+
   for (const button of document.querySelectorAll('[data-tab]')) {
     const active = button.dataset.tab === tab;
     button.classList.toggle('active', active);
     if (active) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
+
+  // Данные вкладки запрашиваем при открытии, чтобы список был актуальным.
   if (tab === 'documents') loadDocuments().catch(() => { documentsStatus.textContent = 'Не удалось загрузить список документов.'; });
   if (tab === 'questions') loadQuestions().catch(() => { questionsStatus.textContent = 'Не удалось загрузить базу вопросов.'; });
   if (tab === 'rules') loadRules().catch(() => { rulesStatus.textContent = 'Не удалось загрузить правила.'; });
@@ -41,15 +58,19 @@ function switchTab(tab) {
   if (tab === 'events') loadEvents(true).catch(error => { eventStatus.textContent = error.message; });
 }
 
+// Журнал событий и сводка
 async function loadEvents(reset = false) {
+  // reset нужен при повторном входе во вкладку; «Показать ещё» продолжает
+  // загрузку с nextEventOffset, не удаляя уже видимые строки.
   if (reset) {
-    eventOffset = 0;
+    nextEventOffset = 0;
     eventRows.replaceChildren();
     eventStatus.textContent = '';
   }
-  const response = await fetch(`/api/admin/events?offset=${eventOffset}`);
+  const response = await fetch(`/api/admin/events?offset=${nextEventOffset}`);
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'Не удалось загрузить журнал.');
+
   if (reset && !data.events.length) {
     const row = document.createElement('tr');
     const cell = document.createElement('td');
@@ -58,9 +79,16 @@ async function loadEvents(reset = false) {
     row.append(cell);
     eventRows.append(row);
   }
-  for (const entry of data.events) {
+
+  for (const eventEntry of data.events) {
     const row = document.createElement('tr');
-    const values = [entry.caseId, new Date(entry.timestamp).toLocaleString('ru-RU'), entry.activity, entry.category, entry.action];
+    const values = [
+      eventEntry.caseId,
+      new Date(eventEntry.timestamp).toLocaleString('ru-RU'),
+      eventEntry.activity,
+      eventEntry.category,
+      eventEntry.action
+    ];
     for (const value of values) {
       const cell = document.createElement('td');
       cell.textContent = value;
@@ -68,11 +96,13 @@ async function loadEvents(reset = false) {
     }
     eventRows.append(row);
   }
-  eventOffset += data.events.length;
-  document.querySelector('#event-more').hidden = eventOffset >= data.total;
+
+  nextEventOffset += data.events.length;
+  document.querySelector('#event-more').hidden = nextEventOffset >= data.total;
 }
 
 async function loadEventSummary() {
+  // Сводку запрашиваем только после нажатия кнопки, а не при каждом открытии журнала.
   const response = await fetch('/api/admin/events/summary');
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'Не удалось загрузить сводку.');
@@ -85,31 +115,39 @@ async function loadEventSummary() {
     ['Передано поддержке', data.transferred]
   ];
   for (const [label, count] of items) {
-    const item = document.createElement('div');
-    item.className = 'event-summary-item';
+    const summaryItem = document.createElement('div');
+    summaryItem.className = 'event-summary-item';
     const number = document.createElement('span');
     number.className = 'event-summary-number';
     number.textContent = String(count);
     const caption = document.createElement('span');
     caption.className = 'event-summary-label';
     caption.textContent = label;
-    item.append(number, caption);
-    grid.append(item);
+    summaryItem.append(number, caption);
+    grid.append(summaryItem);
   }
 }
 
 document.querySelector('#event-summary-button').addEventListener('click', async () => {
   const panel = document.querySelector('#event-summary');
-  if (!panel.hidden) { panel.hidden = true; return; }
+  if (!panel.hidden) {
+    panel.hidden = true;
+    return;
+  }
   eventStatus.textContent = '';
-  try { await loadEventSummary(); panel.hidden = false; }
-  catch (error) { eventStatus.textContent = error.message; }
+  try {
+    await loadEventSummary();
+    panel.hidden = false;
+  } catch (error) {
+    eventStatus.textContent = error.message;
+  }
 });
 
 document.querySelector('#event-more').addEventListener('click', () => {
   loadEvents().catch(error => { eventStatus.textContent = error.message; });
 });
 
+// Правила агента
 async function loadRules() {
   const response = await fetch('/api/admin/rules');
   const data = await response.json();
@@ -118,27 +156,32 @@ async function loadRules() {
   document.querySelector('#rule-instructions').value = data.instructions;
 }
 
+// Переданные специалисту чаты
 function renderHandoffChat(chat) {
   document.querySelector('#handoff-empty').hidden = true;
   document.querySelector('#handoff-detail').hidden = false;
   document.querySelector('#handoff-name').textContent = `Посетитель #${chat.id}`;
-  document.querySelector('#handoff-reason').textContent = `${reasonLabels[chat.reason] || 'Передано специалисту'} · ${chat.state === 'pending' ? 'Ожидает ответа' : 'Ответ отправлен'}`;
-  const messages = document.querySelector('#handoff-messages');
-  const nearBottom = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 70;
-  messages.replaceChildren();
-  for (const entry of chat.messages) {
+  const reason = reasonLabels[chat.reason] || 'Передано специалисту';
+  const state = chat.state === 'pending' ? 'Ожидает ответа' : 'Ответ отправлен';
+  document.querySelector('#handoff-reason').textContent = `${reason} · ${state}`;
+  const messagesElement = document.querySelector('#handoff-messages');
+  // Если администратор читает старые сообщения, обновление не сдвигает прокрутку.
+  const nearBottom = messagesElement.scrollHeight - messagesElement.scrollTop - messagesElement.clientHeight < 70;
+  messagesElement.replaceChildren();
+
+  for (const message of chat.messages) {
     const bubble = document.createElement('div');
-    bubble.className = `handoff-message ${entry.sender}`;
-    const meta = document.createElement('span');
-    meta.className = 'handoff-message-meta';
-    const who = { user: 'Посетитель', assistant: 'Помощник', admin: 'Вы' }[entry.sender];
-    meta.textContent = `${who} · ${new Date(entry.createdAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`;
-    const text = document.createElement('span');
-    text.textContent = entry.text;
-    bubble.append(meta, text);
-    messages.append(bubble);
+    bubble.className = `handoff-message ${message.sender}`;
+    const metadata = document.createElement('span');
+    metadata.className = 'handoff-message-meta';
+    const senderName = { user: 'Посетитель', assistant: 'Помощник', admin: 'Вы' }[message.sender];
+    metadata.textContent = `${senderName} · ${new Date(message.createdAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`;
+    const messageText = document.createElement('span');
+    messageText.textContent = message.text;
+    bubble.append(metadata, messageText);
+    messagesElement.append(bubble);
   }
-  if (nearBottom) messages.scrollTop = messages.scrollHeight;
+  if (nearBottom) messagesElement.scrollTop = messagesElement.scrollHeight;
 }
 
 async function loadSelectedHandoff() {
@@ -157,8 +200,10 @@ async function loadHandoffs() {
   const response = await fetch('/api/admin/handoffs');
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'Не удалось загрузить чаты.');
+
   handoffList.replaceChildren();
   document.querySelector('#handoff-count').textContent = String(data.chats.length);
+  // Если выбранный чат исчез из ответа API, открываем первый доступный.
   if (!data.chats.some(chat => chat.id === selectedChatId)) selectedChatId = data.chats[0]?.id || null;
   if (!data.chats.length) {
     const empty = document.createElement('li');
@@ -166,30 +211,33 @@ async function loadHandoffs() {
     empty.textContent = 'Переданных вопросов пока нет.';
     handoffList.append(empty);
   }
+
   for (const chat of data.chats) {
+    // Превью и статус собираем из данных API. Текст показываем через
+    // textContent, чтобы содержимое сообщений не интерпретировалось как HTML.
     const item = document.createElement('li');
     const button = document.createElement('button');
     button.type = 'button';
     button.className = `handoff-list-button${chat.id === selectedChatId ? ' active' : ''}`;
-    const top = document.createElement('span');
-    top.className = 'handoff-list-top';
+    const topLine = document.createElement('span');
+    topLine.className = 'handoff-list-top';
     const name = document.createElement('span');
     name.className = 'handoff-list-name';
     name.textContent = `Посетитель #${chat.id}`;
     const time = document.createElement('span');
     time.className = 'handoff-list-time';
     time.textContent = new Date(chat.updatedAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-    top.append(name, time);
+    topLine.append(name, time);
     const preview = document.createElement('span');
     preview.className = 'handoff-list-preview';
     preview.textContent = `${chat.lastSender === 'admin' ? 'Вы: ' : ''}${chat.lastMessage || ''}`;
     const badge = document.createElement('span');
     badge.className = `handoff-badge ${chat.state}`;
     badge.textContent = chat.state === 'pending' ? 'Ожидает ответа' : 'Ответ отправлен';
-    button.append(top, preview, badge);
+    button.append(topLine, preview, badge);
     button.addEventListener('click', async () => {
       selectedChatId = chat.id;
-      for (const other of handoffList.querySelectorAll('button')) other.classList.remove('active');
+      for (const otherButton of handoffList.querySelectorAll('button')) otherButton.classList.remove('active');
       button.classList.add('active');
       handoffStatus.textContent = '';
       try { await loadSelectedHandoff(); }
@@ -198,20 +246,29 @@ async function loadHandoffs() {
     item.append(button);
     handoffList.append(item);
   }
+
   await loadSelectedHandoff();
 }
 
 async function refreshHandoffs() {
-  if (handoffLoading || activeTab !== 'handoffs' || document.querySelector('#settings-panel').hidden) return;
-  handoffLoading = true;
-  try { await loadHandoffs(); }
-  catch (error) { handoffStatus.textContent = error.message || 'Не удалось обновить чаты.'; }
-  finally { handoffLoading = false; }
+  // Чаты обновляются по таймеру только на открытой вкладке. Флаг не даёт
+  // наложиться двум запросам, если предыдущий ещё не завершился.
+  if (isLoadingHandoffs || activeTab !== 'handoffs' || settingsPanel.hidden) return;
+  isLoadingHandoffs = true;
+  try {
+    await loadHandoffs();
+  } catch (error) {
+    handoffStatus.textContent = error.message || 'Не удалось обновить чаты.';
+  } finally {
+    isLoadingHandoffs = false;
+  }
 }
 
 setInterval(refreshHandoffs, 4000);
 
+// База примеров ответов
 async function loadQuestions() {
+  // После добавления и удаления перечитываем список, чтобы видеть порядок базы.
   const response = await fetch('/api/admin/questions');
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'Не удалось загрузить базу вопросов.');
@@ -223,32 +280,32 @@ async function loadQuestions() {
     questionsList.append(empty);
     return;
   }
-  for (const entry of data.questions) {
+  for (const example of data.questions) {
     const item = document.createElement('li');
     item.className = 'document-item question-item';
     const details = document.createElement('div');
     const question = document.createElement('span');
     question.className = 'document-name';
-    question.textContent = entry.question;
+    question.textContent = example.question;
     const answer = document.createElement('span');
     answer.className = 'question-answer';
-    answer.textContent = entry.answer;
+    answer.textContent = example.answer;
     details.append(question, answer);
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'delete-button';
     remove.textContent = 'Удалить';
-    remove.addEventListener('click', () => removeQuestion(entry));
+    remove.addEventListener('click', () => removeQuestion(example));
     item.append(details, remove);
     questionsList.append(item);
   }
 }
 
-async function removeQuestion(entry) {
-  if (!confirm(`Удалить вопрос «${entry.question}»?`)) return;
+async function removeQuestion(example) {
+  if (!confirm(`Удалить вопрос «${example.question}»?`)) return;
   questionsStatus.textContent = '';
   try {
-    const response = await fetch(`/api/admin/questions/${entry.id}`, { method: 'DELETE' });
+    const response = await fetch(`/api/admin/questions/${example.id}`, { method: 'DELETE' });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Не удалось удалить запись.');
     await loadQuestions();
@@ -256,7 +313,9 @@ async function removeQuestion(entry) {
   } catch (error) { questionsStatus.textContent = error.message; }
 }
 
+// База документов
 async function loadDocuments() {
+  // Метаданные показываем без извлечённого текста: он нужен только серверу чата.
   const response = await fetch('/api/admin/documents');
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'Не удалось загрузить документы.');
@@ -302,6 +361,7 @@ async function removeDocument(documentData) {
 }
 
 async function loadSettings() {
+  // Ключ с сервера не возвращается: API сообщает только, сохранён ли он.
   const response = await fetch('/api/admin/settings');
   if (!response.ok) {
     loginPanel.hidden = false;
@@ -314,6 +374,7 @@ async function loadSettings() {
   keyStatus.textContent = data.configured ? 'Ключ сохранён. Чтобы заменить его, вставьте новый.' : 'Ключ пока не добавлен.';
 }
 
+// Обработчики форм и кнопок администратора
 for (const button of document.querySelectorAll('[data-tab]')) {
   button.addEventListener('click', () => switchTab(button.dataset.tab));
 }
@@ -343,15 +404,17 @@ document.querySelector('#login-form').addEventListener('submit', async event => 
 document.querySelector('#documents-form').addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.currentTarget;
-  const input = document.querySelector('#document-files');
-  const files = [...input.files];
+  const fileInput = document.querySelector('#document-files');
+  const files = [...fileInput.files];
   if (!files.length) return;
   const button = form.querySelector('button');
   button.disabled = true;
   documentsStatus.textContent = 'Загружаем документы…';
   const errors = [];
-  let added = 0;
+  let addedCount = 0;
   try {
+    // Файлы отправляются по одному, чтобы ошибка одного документа не мешала
+    // загрузить остальные. В конце показываем число успехов и список ошибок.
     for (const file of files) {
       try {
         const response = await fetch('/api/admin/documents', {
@@ -361,12 +424,12 @@ document.querySelector('#documents-form').addEventListener('submit', async event
         });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || 'Не удалось загрузить файл.');
-        added += 1;
+        addedCount += 1;
       } catch (error) { errors.push(`${file.name}: ${error.message}`); }
     }
-    input.value = '';
+    fileInput.value = '';
     await loadDocuments();
-    documentsStatus.textContent = [added ? `Добавлено документов: ${added}.` : '', ...errors].filter(Boolean).join(' ');
+    documentsStatus.textContent = [addedCount ? `Добавлено документов: ${addedCount}.` : '', ...errors].filter(Boolean).join(' ');
   } catch (error) {
     documentsStatus.textContent = error.message || 'Не удалось обновить список документов.';
   } finally { button.disabled = false; }
@@ -436,6 +499,7 @@ document.querySelector('#handoff-reply-form').addEventListener('submit', async e
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Не удалось отправить ответ.');
+    // После ответа обновляем открытую переписку и список со статусом чата.
     input.value = '';
     renderHandoffChat(data.chat);
     await loadHandoffs();

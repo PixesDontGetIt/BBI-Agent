@@ -7,6 +7,7 @@ import { addQuestion, deleteQuestion, listQuestions, styleExamples, QuestionErro
 import { addChatMessage, awaitSpecialist, chatMessages, chatSnapshot, createChat, findChatBySession, handoffDetail, HandoffError, listHandoffs, replyToHandoff, transferChat } from './handoffs.js';
 import { handoffReason } from './handoff-rules.js';
 import { getRules, saveRules, RuleError } from './rules.js';
+import { caseIdForMessage, categoryForQuestion, csvContents, eventPage, eventSummary, recordEvent } from './event-log.js';
 
 const host = '127.0.0.1';
 const port = Number(process.env.PORT || 3000);
@@ -182,6 +183,27 @@ const server = createServer(async (req, res) => {
           return send(res, 200, saveRules(prohibitions, instructions));
         }
       }
+      if (path === '/api/admin/events' && req.method === 'GET') {
+        if (!isAdmin(req)) return send(res, 401, { error: 'Требуется вход.' });
+        const offset = Number(url.searchParams.get('offset') || 0);
+        if (!Number.isInteger(offset) || offset < 0) return send(res, 400, { error: 'Некорректное смещение.' });
+        return send(res, 200, eventPage(offset));
+      }
+      if (path === '/api/admin/events/summary' && req.method === 'GET') {
+        if (!isAdmin(req)) return send(res, 401, { error: 'Требуется вход.' });
+        return send(res, 200, eventSummary());
+      }
+      if (path === '/api/admin/events.csv' && req.method === 'GET') {
+        if (!isAdmin(req)) return send(res, 401, { error: 'Требуется вход.' });
+        res.writeHead(200, {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="event-log.csv"',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff'
+        });
+        res.end(csvContents());
+        return;
+      }
       if (path === '/api/admin/handoffs' && req.method === 'GET') {
         if (!isAdmin(req)) return send(res, 401, { error: 'Требуется вход.' });
         return send(res, 200, { chats: listHandoffs() });
@@ -195,7 +217,10 @@ const server = createServer(async (req, res) => {
       if (replyId && req.method === 'POST') {
         if (!isAdmin(req)) return send(res, 401, { error: 'Требуется вход.' });
         const { text } = await bodyJson(req);
-        return send(res, 200, { chat: replyToHandoff(replyId, text) });
+        const chat = replyToHandoff(replyId, text);
+        const lastQuestion = chat.messages.filter(message => message.sender === 'user').at(-1);
+        if (lastQuestion) recordEvent(caseIdForMessage(chat.id, lastQuestion.id), 'Ответ специалиста', categoryForQuestion(lastQuestion.text), 'Ручной ответ');
+        return send(res, 200, { chat });
       }
       if (path === '/api/chat/history' && req.method === 'GET') {
         const { chat, headers } = visitorChat(req);
@@ -208,19 +233,26 @@ const server = createServer(async (req, res) => {
         if (chatsInProgress.has(chat.id)) return send(res, 409, { error: 'Предыдущий вопрос ещё обрабатывается.' }, headers);
         chatsInProgress.add(chat.id);
         try {
-          addChatMessage(chat.id, 'user', message.trim());
+          const question = message.trim();
+          const messageId = addChatMessage(chat.id, 'user', question);
+          const caseId = caseIdForMessage(chat.id, messageId);
+          const category = categoryForQuestion(question);
+          recordEvent(caseId, 'Получен вопрос', category, 'Принят');
           if (chat.state !== 'bot') {
             awaitSpecialist(chat.id);
+            recordEvent(caseId, 'Передан специалисту', category, 'Передано поддержке');
             return send(res, 200, chatSnapshot(chat.id), headers);
           }
           const reason = handoffReason(message);
           if (reason) {
             transferChat(chat.id, reason);
+            recordEvent(caseId, 'Передан специалисту', category, 'Передано поддержке');
             return send(res, 200, chatSnapshot(chat.id), headers);
           }
           const documents = await listDocuments(true);
           if (!documents.length) {
             transferChat(chat.id, 'insufficient');
+            recordEvent(caseId, 'Передан специалисту', category, 'Передано поддержке');
             return send(res, 200, chatSnapshot(chat.id), headers);
           }
           const messages = chatMessages(chat.id).filter(item => item.sender === 'user' || item.sender === 'assistant')
@@ -228,16 +260,28 @@ const server = createServer(async (req, res) => {
           const passages = selectPassages(documents, messages.filter(item => item.role === 'user').slice(-3).map(item => item.text).join(' '));
           if (!passages.length) {
             transferChat(chat.id, 'insufficient');
+            recordEvent(caseId, 'Передан специалисту', category, 'Передано поддержке');
             return send(res, 200, chatSnapshot(chat.id), headers);
           }
           const apiKey = await getKey();
-          if (!apiKey) return send(res, 503, { error: 'Чат пока не настроен. Администратору нужно добавить Gemini API-ключ.' }, headers);
+          if (!apiKey) {
+            recordEvent(caseId, 'Ошибка обработки', category, 'Нет API-ключа');
+            return send(res, 503, { error: 'Чат пока не настроен. Администратору нужно добавить Gemini API-ключ.' }, headers);
+          }
           try {
             const result = await answer(messages, apiKey, passages);
-            if (result.answer === noAnswer) transferChat(chat.id, 'insufficient');
-            else addChatMessage(chat.id, 'assistant', result.answer, result.sources);
+            if (result.answer === noAnswer) {
+              transferChat(chat.id, 'insufficient');
+              recordEvent(caseId, 'Передан специалисту', category, 'Передано поддержке');
+            } else {
+              addChatMessage(chat.id, 'assistant', result.answer, result.sources);
+              recordEvent(caseId, 'Ответ подготовлен', category, 'Ответ ИИ');
+            }
             return send(res, 200, chatSnapshot(chat.id), headers);
-          } catch (error) { return send(res, 502, { error: error.message }, headers); }
+          } catch (error) {
+            recordEvent(caseId, 'Ошибка обработки', category, 'Ошибка Gemini');
+            return send(res, 502, { error: error.message }, headers);
+          }
         } finally { chatsInProgress.delete(chat.id); }
       }
       return send(res, 404, { error: 'Не найдено.' });

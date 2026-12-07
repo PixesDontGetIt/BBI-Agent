@@ -45,6 +45,7 @@
           <button class="admin-tab" id="questions-tab-button" type="button" data-tab="questions">База вопросов</button>
           <button class="admin-tab" id="rules-tab-button" type="button" data-tab="rules">Правила</button>
           <button class="admin-tab" id="handoffs-tab-button" type="button" data-tab="handoffs">Переданные вопросы</button>
+          <button class="admin-tab" id="events-tab-button" type="button" data-tab="events">Журнал событий</button>
         </nav>
         <div id="settings-content">
           <div class="settings-section">
@@ -125,6 +126,25 @@
               </div>
             </section>
           </div>
+        </div>
+        <div id="events-content" hidden>
+          <p class="subtitle documents-intro">Этапы обработки вопросов. Каждое обращение имеет свой case_id; события сохраняются в CSV.</p>
+          <div class="event-actions">
+            <button class="primary-button" id="event-summary-button" type="button">Сводка</button>
+            <a class="event-export" href="/api/admin/events.csv" download="event-log.csv">Скачать CSV</a>
+          </div>
+          <div class="event-summary" id="event-summary" hidden>
+            <h2>Сводка по обращениям</h2>
+            <div class="event-summary-grid" id="event-summary-grid"></div>
+          </div>
+          <p class="feedback" id="event-status" role="status"></p>
+          <div class="event-table-wrap">
+            <table class="event-table">
+              <thead><tr><th scope="col">case_id</th><th scope="col">timestamp</th><th scope="col">activity</th><th scope="col">category</th><th scope="col">action</th></tr></thead>
+              <tbody id="event-rows"></tbody>
+            </table>
+          </div>
+          <button class="event-more" id="event-more" type="button" hidden>Показать ещё</button>
         </div>
       </section>
     </main>

@@ -10,6 +10,9 @@ const questionsList = document.querySelector('#questions-list');
 const rulesStatus = document.querySelector('#rules-status');
 const handoffList = document.querySelector('#handoff-list');
 const handoffStatus = document.querySelector('#handoff-status');
+const eventRows = document.querySelector('#event-rows');
+const eventStatus = document.querySelector('#event-status');
+let eventOffset = 0;
 let activeTab = 'settings';
 let selectedChatId = null;
 let handoffLoading = false;
@@ -17,13 +20,14 @@ const reasonLabels = { insufficient: 'Не хватило информации �
 
 function switchTab(tab) {
   activeTab = tab;
-  document.querySelector('#admin-title').textContent = { settings: 'Настройки', documents: 'База документов', questions: 'База вопросов', rules: 'Правила', handoffs: 'Переданные вопросы' }[tab];
-  document.querySelector('.admin-main').classList.toggle('handoff-wide', tab === 'handoffs');
+  document.querySelector('#admin-title').textContent = { settings: 'Настройки', documents: 'База документов', questions: 'База вопросов', rules: 'Правила', handoffs: 'Переданные вопросы', events: 'Журнал событий' }[tab];
+  document.querySelector('.admin-main').classList.toggle('handoff-wide', tab === 'handoffs' || tab === 'events');
   document.querySelector('#settings-content').hidden = tab !== 'settings';
   document.querySelector('#documents-content').hidden = tab !== 'documents';
   document.querySelector('#questions-content').hidden = tab !== 'questions';
   document.querySelector('#rules-content').hidden = tab !== 'rules';
   document.querySelector('#handoffs-content').hidden = tab !== 'handoffs';
+  document.querySelector('#events-content').hidden = tab !== 'events';
   for (const button of document.querySelectorAll('[data-tab]')) {
     const active = button.dataset.tab === tab;
     button.classList.toggle('active', active);
@@ -34,7 +38,77 @@ function switchTab(tab) {
   if (tab === 'questions') loadQuestions().catch(() => { questionsStatus.textContent = 'Не удалось загрузить базу вопросов.'; });
   if (tab === 'rules') loadRules().catch(() => { rulesStatus.textContent = 'Не удалось загрузить правила.'; });
   if (tab === 'handoffs') refreshHandoffs();
+  if (tab === 'events') loadEvents(true).catch(error => { eventStatus.textContent = error.message; });
 }
+
+async function loadEvents(reset = false) {
+  if (reset) {
+    eventOffset = 0;
+    eventRows.replaceChildren();
+    eventStatus.textContent = '';
+  }
+  const response = await fetch(`/api/admin/events?offset=${eventOffset}`);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Не удалось загрузить журнал.');
+  if (reset && !data.events.length) {
+    const row = document.createElement('tr');
+    const cell = document.createElement('td');
+    cell.colSpan = 5;
+    cell.textContent = 'Событий пока нет.';
+    row.append(cell);
+    eventRows.append(row);
+  }
+  for (const entry of data.events) {
+    const row = document.createElement('tr');
+    const values = [entry.caseId, new Date(entry.timestamp).toLocaleString('ru-RU'), entry.activity, entry.category, entry.action];
+    for (const value of values) {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      row.append(cell);
+    }
+    eventRows.append(row);
+  }
+  eventOffset += data.events.length;
+  document.querySelector('#event-more').hidden = eventOffset >= data.total;
+}
+
+async function loadEventSummary() {
+  const response = await fetch('/api/admin/events/summary');
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Не удалось загрузить сводку.');
+  const grid = document.querySelector('#event-summary-grid');
+  grid.replaceChildren();
+  const items = [
+    ['Всего обращений', data.total],
+    ...['Быт', 'Льготы', 'Поступление', 'Обучение'].map(category => [category, data.byCategory[category]]),
+    ['За последнюю неделю', data.lastWeek],
+    ['Передано поддержке', data.transferred]
+  ];
+  for (const [label, count] of items) {
+    const item = document.createElement('div');
+    item.className = 'event-summary-item';
+    const number = document.createElement('span');
+    number.className = 'event-summary-number';
+    number.textContent = String(count);
+    const caption = document.createElement('span');
+    caption.className = 'event-summary-label';
+    caption.textContent = label;
+    item.append(number, caption);
+    grid.append(item);
+  }
+}
+
+document.querySelector('#event-summary-button').addEventListener('click', async () => {
+  const panel = document.querySelector('#event-summary');
+  if (!panel.hidden) { panel.hidden = true; return; }
+  eventStatus.textContent = '';
+  try { await loadEventSummary(); panel.hidden = false; }
+  catch (error) { eventStatus.textContent = error.message; }
+});
+
+document.querySelector('#event-more').addEventListener('click', () => {
+  loadEvents().catch(error => { eventStatus.textContent = error.message; });
+});
 
 async function loadRules() {
   const response = await fetch('/api/admin/rules');

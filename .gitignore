@@ -1,2 +1,4 @@
-.data/
+.data/event-log.csv
+.data/handoffs.sqlite
+.data/settings.json
 node_modules/

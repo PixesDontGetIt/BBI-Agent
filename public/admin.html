@@ -131,8 +131,10 @@
           <p class="subtitle documents-intro">Этапы обработки вопросов. Каждое обращение имеет свой case_id; события сохраняются в CSV.</p>
           <div class="event-actions">
             <button class="primary-button" id="event-summary-button" type="button">Сводка</button>
+            <button class="event-export" id="event-integrity-button" type="button">Проверить целостность</button>
             <a class="event-export" href="/api/admin/events.csv" download="event-log.csv">Скачать CSV</a>
           </div>
+          <p class="event-integrity-status" id="event-integrity-status" role="status" aria-live="polite"></p>
           <div class="event-summary" id="event-summary" hidden>
             <h2>Сводка по обращениям</h2>
             <div class="event-summary-grid" id="event-summary-grid"></div>

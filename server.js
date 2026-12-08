@@ -11,7 +11,7 @@ import {
 } from './handoffs.js';
 import { handoffReason } from './handoff-rules.js';
 import { getRules, saveRules, RuleError } from './rules.js';
-import { caseIdForMessage, categoryForQuestion, csvContents, eventPage, eventSummary, recordEvent } from './event-log.js';
+import { caseIdForMessage, categoryForQuestion, checkEventLogIntegrity, csvContents, eventPage, eventSummary, recordEvent } from './event-log.js';
 
 const host = '127.0.0.1';
 const port = Number(process.env.PORT || 3000);
@@ -257,6 +257,10 @@ const server = createServer(async (req, res) => {
       if (path === '/api/admin/events/summary' && req.method === 'GET') {
         if (!isAdmin(req)) return sendJson(res, 401, { error: 'Требуется вход.' });
         return sendJson(res, 200, eventSummary());
+      }
+      if (path === '/api/admin/events/integrity' && req.method === 'GET') {
+        if (!isAdmin(req)) return sendJson(res, 401, { error: 'Требуется вход.' });
+        return sendJson(res, 200, { ok: checkEventLogIntegrity() });
       }
       if (path === '/api/admin/events.csv' && req.method === 'GET') {
         if (!isAdmin(req)) return sendJson(res, 401, { error: 'Требуется вход.' });

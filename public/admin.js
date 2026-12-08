@@ -12,6 +12,7 @@ const handoffList = document.querySelector('#handoff-list');
 const handoffStatus = document.querySelector('#handoff-status');
 const eventRows = document.querySelector('#event-rows');
 const eventStatus = document.querySelector('#event-status');
+const eventIntegrityStatus = document.querySelector('#event-integrity-status');
 
 // Состояние страницы хранится только в браузере. Сами документы, чаты и
 // настройки загружаются заново из API при открытии соответствующей вкладки.
@@ -145,6 +146,26 @@ document.querySelector('#event-summary-button').addEventListener('click', async 
 
 document.querySelector('#event-more').addEventListener('click', () => {
   loadEvents().catch(error => { eventStatus.textContent = error.message; });
+});
+
+document.querySelector('#event-integrity-button').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  eventIntegrityStatus.className = 'event-integrity-status';
+  eventIntegrityStatus.textContent = 'Проверяем целостность…';
+
+  try {
+    const response = await fetch('/api/admin/events/integrity');
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Не удалось проверить журнал.');
+    eventIntegrityStatus.textContent = `Результат isOk(): ${data.ok ? 'True' : 'False'}`;
+    eventIntegrityStatus.classList.add(data.ok ? 'ok' : 'error');
+  } catch (error) {
+    eventIntegrityStatus.textContent = error.message || 'Не удалось проверить журнал.';
+    eventIntegrityStatus.classList.add('error');
+  } finally {
+    button.disabled = false;
+  }
 });
 
 // Правила агента

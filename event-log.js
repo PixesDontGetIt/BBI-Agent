@@ -1,8 +1,12 @@
+import { execFileSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 const dataDirectory = process.env.DATA_DIR || join(import.meta.dirname, '.data');
 const logFile = join(dataDirectory, 'event-log.csv');
+const hashChainScript = join(import.meta.dirname, 'hash-chain.py');
+const hashCheckScript = join(import.meta.dirname, 'hash-check.py');
+const pythonEnvironment = { ...process.env, DATA_DIR: resolve(dataDirectory) };
 const csvHeader = 'case_id,timestamp,activity,category,action\r\n';
 const categories = ['Быт', 'Льготы', 'Поступление', 'Обучение'];
 
@@ -70,7 +74,36 @@ export function recordEvent(caseId, activity, category, action) {
   if (!categories.includes(category)) throw new Error('Неизвестная категория обращения.');
   ensureLogFile();
   const row = [caseId, new Date().toISOString(), activity, category, action].map(csvCell).join(',');
+  const previousContents = readFileSync(logFile);
   appendFileSync(logFile, `${row}\r\n`, { encoding: 'utf8' });
+  try {
+    // Скрипт хэширует последнюю строку. Синхронный запуск не даёт следующему
+    // событию записаться раньше, чем завершится обновление цепочки.
+    execFileSync('python3', [hashChainScript], {
+      cwd: import.meta.dirname,
+      env: pythonEnvironment,
+      timeout: 10_000
+    });
+  } catch (error) {
+    // Если Python не запустился или не смог обновить файл, сохраняем прежний
+    // журнал без добавленной строки, чтобы не оставить его наполовину записанным.
+    writeFileSync(logFile, previousContents);
+    throw error;
+  }
+}
+
+export function checkEventLogIntegrity() {
+  ensureLogFile();
+  const result = execFileSync('python3', [hashCheckScript], {
+    cwd: import.meta.dirname,
+    env: pythonEnvironment,
+    timeout: 10_000,
+    encoding: 'utf8'
+  }).trim();
+
+  if (result === 'True') return true;
+  if (result === 'False') return false;
+  throw new Error('Скрипт проверки вернул неизвестный результат.');
 }
 
 export function readEvents() {
@@ -79,6 +112,7 @@ export function readEvents() {
   const content = readFileSync(logFile, 'utf8').replace(/^\uFEFF/, '');
   return content.split(/\r?\n/).slice(1).filter(Boolean).map(line => {
     const [caseId, timestamp, activity, category, action] = parseCsvRow(line);
+    // Скрипт добавляет два столбца после action; для интерфейса они не нужны.
     return { caseId, timestamp, activity, category, action };
   });
 }

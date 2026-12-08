@@ -736,6 +736,21 @@ textarea::placeholder, input::placeholder {
   border-color: #285c9e;
 }
 
+.event-integrity-status {
+  min-height: 20px;
+  margin: 12px 0;
+  color: #65758d;
+  font-size: .9rem;
+}
+
+.event-integrity-status.ok {
+  color: #2e7d47;
+}
+
+.event-integrity-status.error {
+  color: #a53a37;
+}
+
 .event-summary {
   margin-top: 22px;
   padding: 20px;

@@ -3,8 +3,11 @@ const settingsPanel = document.querySelector('#settings-panel');
 const loginStatus = document.querySelector('#login-status');
 const settingsStatus = document.querySelector('#settings-status');
 const keyStatus = document.querySelector('#key-status');
+const providerSelect = document.querySelector('#ai-provider');
+const apiKeyInput = document.querySelector('#api-key');
 const documentsStatus = document.querySelector('#documents-status');
 const documentsList = document.querySelector('#documents-list');
+const knowledgeOverviewElement = document.querySelector('#knowledge-overview');
 const questionsStatus = document.querySelector('#questions-status');
 const questionsList = document.querySelector('#questions-list');
 const rulesStatus = document.querySelector('#rules-status');
@@ -19,6 +22,7 @@ const eventIntegrityStatus = document.querySelector('#event-integrity-status');
 let nextEventOffset = 0;
 let activeTab = 'settings';
 let selectedChatId = null;
+let displayedChatId = null;
 let isLoadingHandoffs = false;
 const reasonLabels = {
   insufficient: 'Не хватило информации для ответа',
@@ -33,6 +37,25 @@ const tabTitles = {
   handoffs: 'Переданные вопросы',
   events: 'Журнал событий'
 };
+const providerLabels = { gemini: 'Gemini', groq: 'Groq' };
+let configuredKeys = { gemini: false, groq: false };
+let invalidKeys = { gemini: false, groq: false };
+let savedProvider = 'gemini';
+
+function showProviderSettings() {
+  const provider = providerSelect.value;
+  const providerName = providerLabels[provider];
+  apiKeyInput.placeholder = `Вставьте ключ ${providerName}`;
+
+  const keyMessage = invalidKeys[provider]
+    ? `Сохранённый ключ ${providerName} содержит недопустимые символы. Вставьте действительный ключ заново.`
+    : configuredKeys[provider]
+      ? `Ключ ${providerName} сохранён. Для замены вставьте новый.`
+      : `Ключ ${providerName} пока не добавлен.`;
+  keyStatus.textContent = provider === savedProvider
+    ? `Сейчас используется ${providerName}. ${keyMessage}`
+    : `${keyMessage} Сохраните настройки, чтобы выбрать ${providerName}.`;
+}
 
 function switchTab(tab) {
   // Показываем одну секцию и подсвечиваем соответствующую кнопку навигации.
@@ -186,8 +209,11 @@ function renderHandoffChat(chat) {
   const state = chat.state === 'pending' ? 'Ожидает ответа' : 'Ответ отправлен';
   document.querySelector('#handoff-reason').textContent = `${reason} · ${state}`;
   const messagesElement = document.querySelector('#handoff-messages');
-  // Если администратор читает старые сообщения, обновление не сдвигает прокрутку.
-  const nearBottom = messagesElement.scrollHeight - messagesElement.scrollTop - messagesElement.clientHeight < 70;
+  // Новый чат открываем на последних сообщениях. При обновлении текущего чата
+  // сохраняем позицию, если администратор читает старую часть переписки.
+  const previousScrollTop = messagesElement.scrollTop;
+  const nearBottom = displayedChatId !== chat.id
+    || messagesElement.scrollHeight - previousScrollTop - messagesElement.clientHeight < 70;
   messagesElement.replaceChildren();
 
   for (const message of chat.messages) {
@@ -202,18 +228,22 @@ function renderHandoffChat(chat) {
     bubble.append(metadata, messageText);
     messagesElement.append(bubble);
   }
-  if (nearBottom) messagesElement.scrollTop = messagesElement.scrollHeight;
+  messagesElement.scrollTop = nearBottom ? messagesElement.scrollHeight : previousScrollTop;
+  displayedChatId = chat.id;
 }
 
 async function loadSelectedHandoff() {
   if (!selectedChatId) {
+    displayedChatId = null;
     document.querySelector('#handoff-empty').hidden = false;
     document.querySelector('#handoff-detail').hidden = true;
     return;
   }
-  const response = await fetch(`/api/admin/handoffs/${selectedChatId}`);
+  const chatId = selectedChatId;
+  const response = await fetch(`/api/admin/handoffs/${chatId}`);
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'Не удалось открыть чат.');
+  if (chatId !== selectedChatId) return;
   renderHandoffChat(data.chat);
 }
 
@@ -222,6 +252,8 @@ async function loadHandoffs() {
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'Не удалось загрузить чаты.');
 
+  const listPanel = handoffList.closest('.handoff-list-panel');
+  const previousListScrollTop = listPanel.scrollTop;
   handoffList.replaceChildren();
   document.querySelector('#handoff-count').textContent = String(data.chats.length);
   // Если выбранный чат исчез из ответа API, открываем первый доступный.
@@ -267,6 +299,7 @@ async function loadHandoffs() {
     item.append(button);
     handoffList.append(item);
   }
+  listPanel.scrollTop = previousListScrollTop;
 
   await loadSelectedHandoff();
 }
@@ -335,6 +368,60 @@ async function removeQuestion(example) {
 }
 
 // База документов
+async function loadKnowledgeOverview() {
+  const response = await fetch('/api/admin/knowledge');
+  const overview = await response.json();
+  if (!response.ok) throw new Error(overview.error || 'Не удалось загрузить тематические папки.');
+  document.querySelector('#knowledge-count').textContent = `${overview.documents} исходных документов · ${overview.files} коротких файлов`;
+  knowledgeOverviewElement.replaceChildren();
+
+  for (const topic of overview.topics) {
+    const folder = document.createElement('details');
+    folder.className = 'knowledge-folder';
+    const summary = document.createElement('summary');
+    summary.textContent = `${topic.name} · ${topic.files.length} файлов`;
+    const files = document.createElement('ul');
+    files.className = 'knowledge-files';
+    folder.append(summary, files);
+    // Список внутри папки создаём только при открытии: большие приложения
+    // содержат сотни частей, которые не нужны сразу на экране.
+    folder.addEventListener('toggle', () => {
+      if (!folder.open || files.childElementCount) return;
+      for (const file of topic.files) {
+        const item = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'knowledge-file-button';
+        button.textContent = file.title;
+        const source = document.createElement('small');
+        source.textContent = `${file.sourceName} · ${file.chars} символов`;
+        const preview = document.createElement('pre');
+        preview.className = 'knowledge-preview';
+        preview.hidden = true;
+        button.addEventListener('click', async () => {
+          if (preview.textContent) {
+            preview.hidden = !preview.hidden;
+            return;
+          }
+          try {
+            const response = await fetch(`/api/admin/knowledge/file?path=${encodeURIComponent(file.path)}`);
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || 'Не удалось открыть файл.');
+            preview.textContent = result.markdown;
+            preview.hidden = false;
+          } catch (error) {
+            preview.textContent = error.message || 'Не удалось открыть файл.';
+            preview.hidden = false;
+          }
+        });
+        item.append(button, source, preview);
+        files.append(item);
+      }
+    });
+    knowledgeOverviewElement.append(folder);
+  }
+}
+
 async function loadDocuments() {
   // Метаданные показываем без извлечённого текста: он нужен только серверу чата.
   const response = await fetch('/api/admin/documents');
@@ -346,27 +433,28 @@ async function loadDocuments() {
     empty.className = 'empty-documents';
     empty.textContent = 'Документов пока нет.';
     documentsList.append(empty);
-    return;
+  } else {
+    for (const documentData of data.documents) {
+      const item = document.createElement('li');
+      item.className = 'document-item';
+      const details = document.createElement('div');
+      const name = document.createElement('span');
+      name.className = 'document-name';
+      name.textContent = documentData.name;
+      const meta = document.createElement('span');
+      meta.className = 'document-meta';
+      meta.textContent = `${new Date(documentData.addedAt).toLocaleDateString('ru-RU')} · ${(documentData.size / 1024).toFixed(0)} КБ`;
+      details.append(name, meta);
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'delete-button';
+      remove.textContent = 'Удалить';
+      remove.addEventListener('click', () => removeDocument(documentData));
+      item.append(details, remove);
+      documentsList.append(item);
+    }
   }
-  for (const documentData of data.documents) {
-    const item = document.createElement('li');
-    item.className = 'document-item';
-    const details = document.createElement('div');
-    const name = document.createElement('span');
-    name.className = 'document-name';
-    name.textContent = documentData.name;
-    const meta = document.createElement('span');
-    meta.className = 'document-meta';
-    meta.textContent = `${new Date(documentData.addedAt).toLocaleDateString('ru-RU')} · ${(documentData.size / 1024).toFixed(0)} КБ`;
-    details.append(name, meta);
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'delete-button';
-    remove.textContent = 'Удалить';
-    remove.addEventListener('click', () => removeDocument(documentData));
-    item.append(details, remove);
-    documentsList.append(item);
-  }
+  await loadKnowledgeOverview();
 }
 
 async function removeDocument(documentData) {
@@ -382,7 +470,7 @@ async function removeDocument(documentData) {
 }
 
 async function loadSettings() {
-  // Ключ с сервера не возвращается: API сообщает только, сохранён ли он.
+  // Ключи с сервера не возвращаются: API сообщает только, какие сохранены.
   const response = await fetch('/api/admin/settings');
   if (!response.ok) {
     loginPanel.hidden = false;
@@ -392,13 +480,30 @@ async function loadSettings() {
   const data = await response.json();
   loginPanel.hidden = true;
   settingsPanel.hidden = false;
-  keyStatus.textContent = data.configured ? 'Ключ сохранён. Чтобы заменить его, вставьте новый.' : 'Ключ пока не добавлен.';
+  if (!data.keysConfigured || !Object.hasOwn(providerLabels, data.provider)) {
+    document.querySelector('#settings-form button').disabled = true;
+    keyStatus.textContent = 'Обновите сервер, чтобы настроить Groq.';
+    throw new Error('Сервер работает со старой версией. Перезапустите npm start и обновите страницу.');
+  }
+  document.querySelector('#settings-form button').disabled = false;
+  configuredKeys = data.keysConfigured;
+  invalidKeys = data.invalidKeys || { gemini: false, groq: false };
+  savedProvider = data.provider;
+  providerSelect.value = savedProvider;
+  apiKeyInput.value = '';
+  showProviderSettings();
 }
 
 // Обработчики форм и кнопок администратора
 for (const button of document.querySelectorAll('[data-tab]')) {
   button.addEventListener('click', () => switchTab(button.dataset.tab));
 }
+
+providerSelect.addEventListener('change', () => {
+  apiKeyInput.value = '';
+  settingsStatus.textContent = '';
+  showProviderSettings();
+});
 
 document.querySelector('#login-form').addEventListener('submit', async event => {
   event.preventDefault();
@@ -505,6 +610,7 @@ document.querySelector('#rules-form').addEventListener('submit', async event => 
 document.querySelector('#handoff-reply-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (!selectedChatId) return;
+  const chatId = selectedChatId;
   const form = event.currentTarget;
   const input = document.querySelector('#handoff-reply');
   const text = input.value.trim();
@@ -513,7 +619,7 @@ document.querySelector('#handoff-reply-form').addEventListener('submit', async e
   button.disabled = true;
   handoffStatus.textContent = '';
   try {
-    const response = await fetch(`/api/admin/handoffs/${selectedChatId}/reply`, {
+    const response = await fetch(`/api/admin/handoffs/${chatId}/reply`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text })
@@ -521,10 +627,12 @@ document.querySelector('#handoff-reply-form').addEventListener('submit', async e
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Не удалось отправить ответ.');
     // После ответа обновляем открытую переписку и список со статусом чата.
-    input.value = '';
-    renderHandoffChat(data.chat);
+    if (selectedChatId === chatId) {
+      input.value = '';
+      renderHandoffChat(data.chat);
+    }
     await loadHandoffs();
-    handoffStatus.textContent = 'Ответ отправлен.';
+    handoffStatus.textContent = `Ответ отправлен посетителю #${chatId}.`;
   } catch (error) { handoffStatus.textContent = error.message; }
   finally { button.disabled = false; }
 });
@@ -532,19 +640,17 @@ document.querySelector('#handoff-reply-form').addEventListener('submit', async e
 document.querySelector('#settings-form').addEventListener('submit', async event => {
   event.preventDefault();
   settingsStatus.textContent = '';
-  const input = document.querySelector('#api-key');
   const button = event.currentTarget.querySelector('button');
   button.disabled = true;
   try {
     const response = await fetch('/api/admin/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ apiKey: input.value })
+      body: JSON.stringify({ provider: providerSelect.value, apiKey: apiKeyInput.value })
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error);
-    input.value = '';
-    keyStatus.textContent = 'Ключ сохранён. Чтобы заменить его, вставьте новый.';
+    await loadSettings();
     settingsStatus.textContent = 'Настройки сохранены.';
   } catch (error) {
     settingsStatus.textContent = error.message || 'Не удалось сохранить ключ.';
@@ -557,4 +663,7 @@ document.querySelector('#logout-button').addEventListener('click', async () => {
   await loadSettings();
 });
 
-loadSettings().catch(() => { loginStatus.textContent = 'Не удалось подключиться к серверу.'; });
+loadSettings().catch(error => {
+  if (settingsPanel.hidden) loginStatus.textContent = 'Не удалось подключиться к серверу.';
+  else settingsStatus.textContent = error.message;
+});

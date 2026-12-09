@@ -51,20 +51,25 @@
           <div class="settings-section">
             <div class="provider-icon" aria-hidden="true">✳</div>
             <div>
-              <h2>Gemini API</h2>
-              <p class="subtitle">Ключ нужен для ответов в чате. Он сохраняется на этом компьютере и не показывается посетителям.</p>
+              <h2>Провайдер ИИ</h2>
+              <p class="subtitle">Выберите Gemini или Groq для ответов в чате. Ключи сохраняются на этом компьютере и не показываются посетителям.</p>
             </div>
           </div>
-          <p class="key-status" id="key-status"></p>
           <form id="settings-form" class="stack-form">
-            <label for="api-key">API-ключ</label>
-            <input id="api-key" type="password" autocomplete="off" placeholder="Вставьте ключ Gemini" required>
-            <button class="primary-button" type="submit">Сохранить ключ</button>
+            <label for="ai-provider">Провайдер</label>
+            <select id="ai-provider">
+              <option value="gemini">Gemini</option>
+              <option value="groq">Groq</option>
+            </select>
+            <p class="key-status" id="key-status"></p>
+            <label for="api-key">API-ключ выбранного провайдера</label>
+            <input id="api-key" type="password" autocomplete="off" maxlength="500" placeholder="Вставьте ключ Gemini">
+            <button class="primary-button" type="submit">Сохранить настройки</button>
           </form>
           <p class="feedback" id="settings-status" role="status"></p>
         </div>
         <div id="documents-content" hidden>
-          <p class="subtitle documents-intro">Добавьте документы, по которым помощник будет отвечать абитуриентам. Если ответа в них нет, он сообщит об этом.</p>
+          <p class="subtitle documents-intro">Добавьте документы для ответов о конкретных условиях вуза. Если подтверждённого ответа нет, вопрос перейдёт специалисту.</p>
           <form id="documents-form" class="stack-form">
             <label for="document-files">Выберите документы</label>
             <input id="document-files" type="file" accept=".pdf,.doc,.docx,.txt,.md,.markdown,.rtf,.odt,.html,.htm,.csv,.tsv,.json,.xml,.log" multiple required>
@@ -72,11 +77,17 @@
             <button class="primary-button" type="submit">Добавить документы</button>
           </form>
           <p class="feedback" id="documents-status" role="status"></p>
+          <div class="document-list-head">
+            <h2>Тематические папки</h2>
+            <p class="subtitle">Короткие Markdown-файлы, по которым помощник ищет ответ. Откройте папку и файл, чтобы посмотреть его текст.</p>
+          </div>
+          <p class="document-meta" id="knowledge-count"></p>
+          <div id="knowledge-overview" class="knowledge-overview"></div>
           <div class="document-list-head"><h2>Загруженные документы</h2></div>
           <ul class="document-list" id="documents-list"></ul>
         </div>
         <div id="questions-content" hidden>
-          <p class="subtitle documents-intro">Добавьте примеры вопросов и ответов. Помощник использует их для формы ответа, а факты берёт из документов.</p>
+          <p class="subtitle documents-intro">Добавьте примеры вопросов и ответов для формы ответа. Конкретные условия вуза помощник берёт из документов.</p>
           <form id="questions-form" class="stack-form">
             <label for="example-question">Вопрос</label>
             <input id="example-question" type="text" maxlength="500" required placeholder="Например: Когда начинается приём документов?">

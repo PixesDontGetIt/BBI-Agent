@@ -5,9 +5,10 @@ import { tmpdir } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { syncKnowledgeBase } from './knowledge-base.js';
 
 // Оригинал файла и извлечённый текст хранятся рядом: <id>.<ext> и <id>.json.
-// В поиск и запрос к Gemini попадает текст из JSON, а не бинарный файл.
+// Для ответов из текста дополнительно строятся короткие тематические MD-файлы.
 const execFile = promisify(execFileCallback);
 const documentsDirectory = join(process.env.DATA_DIR || join(import.meta.dirname, '.data'), 'documents');
 const plainTextExtensions = new Set(['.txt', '.md', '.markdown', '.csv', '.tsv', '.json', '.xml', '.log']);
@@ -111,8 +112,10 @@ export async function addDocument(encodedName, buffer) {
   try {
     await writeFile(originalFile, buffer, { mode: 0o600 });
     await writeFile(join(documentsDirectory, `${id}.json`), JSON.stringify(metadata), { mode: 0o600 });
+    await syncKnowledgeBase(await listDocuments(true));
   } catch (error) {
     await rm(originalFile, { force: true });
+    await rm(join(documentsDirectory, `${id}.json`), { force: true });
     throw error;
   }
   return { id, name: filename, extension, size: buffer.length, addedAt: metadata.addedAt };
@@ -126,7 +129,8 @@ export async function listDocuments(includeText = false) {
     if (error.code === 'ENOENT') return [];
     throw error;
   }
-  // Список для админки не содержит текст документов; чат запрашивает его явно.
+  // Список для админки не содержит текст документов; полный текст нужен
+  // только при построении тематических файлов.
   const documents = await Promise.all(
     filenames.filter(filename => /^[a-f0-9-]{36}\.json$/.test(filename))
       .map(async filename => JSON.parse(await readFile(join(documentsDirectory, filename), 'utf8')))
@@ -144,63 +148,20 @@ export async function deleteDocument(id) {
     if (error.code === 'ENOENT') throw new DocumentError('Документ не найден.');
     throw error;
   }
+  // Сначала исключаем фрагменты из поиска, затем удаляем оригинал.
+  await syncKnowledgeBase((await listDocuments(true)).filter(item => item.id !== id));
   await rm(join(documentsDirectory, `${id}.json`));
   await rm(join(documentsDirectory, `${id}${document.extension}`), { force: true });
-}
-
-function splitIntoPassages(text) {
-  const passages = [];
-  // Небольшое перекрытие сохраняет контекст на границах фрагментов.
-  for (let start = 0; start < text.length; start += 1300) {
-    passages.push(text.slice(start, start + 1500));
-  }
-  return passages;
-}
-
-const ignoredWords = new Set([
-  'какие', 'какой', 'какая', 'можно', 'нужно', 'если', 'когда', 'сколько', 'чтобы',
-  'этого', 'после', 'перед', 'есть', 'будет', 'могу', 'мне', 'вам', 'для', 'что',
-  'как', 'где', 'это', 'при', 'или', 'про'
-]);
-
-function searchTerms(text) {
-  // Пять первых букв позволяют приблизительно сопоставлять формы русских слов.
-  return [...new Set((text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [])
-    .filter(word => !ignoredWords.has(word))
-    .map(word => word.length > 5 ? word.slice(0, 5) : word))];
-}
-
-export function selectPassages(documents, question) {
-  const passages = documents.flatMap(document =>
-    splitIntoPassages(document.text).map((text, index) => ({ id: document.id, name: document.name, text, index }))
-  );
-  if (!passages.length) return [];
-
-  const totalTextLength = documents.reduce((sum, document) => sum + document.text.length, 0);
-  // Небольшую базу передаём целиком. В большой выбираем фрагменты по словам вопроса,
-  // чтобы не переполнить запрос к модели.
-  if (totalTextLength <= 80_000) return passages;
-
-  const queryTerms = searchTerms(question);
-  return passages
-    .map(passage => {
-      const searchableText = `${passage.name} ${passage.text}`.toLowerCase();
-      const score = queryTerms.reduce((sum, term) => sum + (searchableText.includes(term) ? 1 : 0), 0);
-      return { ...passage, score };
-    })
-    .filter(passage => passage.score > 0)
-    .sort((first, second) => second.score - first.score || first.index - second.index)
-    .slice(0, 24);
 }
 
 export function validEvidence(evidence, passages) {
   if (!Array.isArray(evidence)) return [];
 
-  // Gemini возвращает ID и цитату. Проверяем цитату на сервере по тем же
+  // Модель возвращает ID и цитату. Проверяем цитату на сервере по тем же
   // фрагментам, которые были переданы модели, и убираем повторения ID.
-  const textByDocumentId = new Map();
+  const textByPassageId = new Map();
   for (const passage of passages) {
-    textByDocumentId.set(passage.id, `${textByDocumentId.get(passage.id) || ''}\n${passage.text}`);
+    textByPassageId.set(passage.id, `${textByPassageId.get(passage.id) || ''}\n${passage.text}`);
   }
 
   const verifiedSources = [];
@@ -208,7 +169,7 @@ export function validEvidence(evidence, passages) {
     if (!candidate || typeof candidate.id !== 'string' || typeof candidate.quote !== 'string') continue;
 
     const quote = candidate.quote.replace(/\s+/g, ' ').trim();
-    const documentText = textByDocumentId.get(candidate.id)?.replace(/\s+/g, ' ');
+    const documentText = textByPassageId.get(candidate.id)?.replace(/\s+/g, ' ');
     if (quote.length >= 15 && documentText?.includes(quote)) {
       const passage = passages.find(passage => passage.id === candidate.id);
       if (passage && !verifiedSources.some(source => source.id === candidate.id)) {

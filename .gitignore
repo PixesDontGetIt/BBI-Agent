@@ -1,4 +1,5 @@
 .data/event-log.csv
 .data/handoffs.sqlite
 .data/settings.json
+.data/documents/Темы/
 node_modules/

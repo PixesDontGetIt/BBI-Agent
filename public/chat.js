@@ -54,7 +54,7 @@ function applySnapshot(snapshot) {
   }
 
   if (snapshot.state === 'pending') showStatus('Ожидаем ответа специалиста. Вы можете дополнить вопрос.');
-  else if (snapshot.state === 'answered') showStatus('Специалист ответил. Вы можете написать ещё одно сообщение.');
+  else if (snapshot.state === 'answered') showStatus('Специалист ответил. Новые вопросы снова обрабатывает помощник.');
   else showStatus('');
 }
 
